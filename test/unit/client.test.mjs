@@ -89,6 +89,16 @@ test('the composer button renders connected and disconnected states', () => {
   assert.match(html, /composerHint/)
 })
 
+test('the panel has no dimming backdrop and closes from a document listener', () => {
+  const code = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+  assert.equal(code.includes('ghp-backdrop'), false, 'no backdrop layer may remain')
+  assert.equal(code.includes('rgba(1,4,9,.45)'), false, 'no dimming color may remain')
+  assert.match(code, /\.ghp-anchor\{[^}]*pointer-events:none/)
+  assert.match(code, /\.ghp-panel\{[^}]*pointer-events:auto/)
+  assert.match(code, /addEventListener\('pointerdown'/)
+  assert.match(code, /addEventListener\('keydown'/)
+})
+
 test('the overlay stays closed until the button opens it', () => {
   const { module } = loadBundle()
   const { ctx, slots } = fakeContext()
