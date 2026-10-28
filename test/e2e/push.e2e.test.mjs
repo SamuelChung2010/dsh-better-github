@@ -12,7 +12,7 @@ test('e2e: gh_push_files creates a branch, writes, updates, and deletes files', 
       branch,
       baseBranch: 'main',
       message: 'e2e: add push.txt',
-      files: [{ path: 'e2e/push.txt', content: 'hello from dsh-github\n' }],
+      files: [{ path: 'e2e/push.txt', content: 'hello from dsh-gh\n' }],
     }, fx.exec)
     assert.equal(created.status, 'ok', JSON.stringify(created))
     assert.match(created.commit, /^[0-9a-f]{40}$/)
@@ -22,7 +22,7 @@ test('e2e: gh_push_files creates a branch, writes, updates, and deletes files', 
     const read = await call(fx.tools, 'gh_file', { repo: REPO, path: 'e2e/push.txt', ref: branch }, fx.exec)
     assert.equal(read.status, 'ok', JSON.stringify(read))
     assert.equal(read.kind, 'file')
-    assert.equal(read.content, 'hello from dsh-github\n')
+    assert.equal(read.content, 'hello from dsh-gh\n')
 
     // 3. Update the same file.
     const updated = await call(fx.tools, 'gh_push_files', {

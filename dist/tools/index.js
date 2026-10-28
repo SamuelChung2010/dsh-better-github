@@ -18,6 +18,14 @@ export const WRITE_TOOLS = new Set([
     'gh_api',
 ]);
 /**
+ * Tools that mix reads and writes.
+ *
+ * They stay registered in a read-only deployment because their read actions
+ * are useful (`gh_workflow` `logs`, GET `gh_api`), and each tool refuses its
+ * own mutating actions when `readOnly` is set.
+ */
+export const MIXED_TOOLS = new Set(['gh_workflow', 'gh_api']);
+/**
  * Translate a failed `gh` invocation into the canonical error value.
  * @param error - the failure.
  * @returns the error value, or null when the failure is not a `gh` failure.

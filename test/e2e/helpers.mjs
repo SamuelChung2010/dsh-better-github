@@ -2,7 +2,7 @@
  * Shared fixtures for the end-to-end tests.
  *
  * These tests touch a real GitHub repository and are skipped unless
- * `DSH_GITHUB_E2E=1`. They use the local `gh` login, never a fixture token.
+ * `DSH_GH_E2E=1`. They use the local `gh` login, never a fixture token.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
@@ -14,8 +14,9 @@ import { runGh } from '../../dist/gh.js'
 import { createRuntime } from '../../dist/tools/shared.js'
 import { createTools } from '../../dist/tools/index.js'
 
-export const ENABLED = process.env.DSH_GITHUB_E2E === '1'
-export const REPO = process.env.DSH_GITHUB_E2E_REPO ?? 'contraliz/dsh-github-e2e'
+export const ENABLED = process.env.DSH_GH_E2E === '1'
+/** The fixture repository kept its pre-rename name; override with DSH_GH_E2E_REPO. */
+export const REPO = process.env.DSH_GH_E2E_REPO ?? 'contraliz/dsh-github-e2e'
 export const HOST = 'github.com'
 
 /** A unique branch name per run. */

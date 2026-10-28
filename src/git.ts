@@ -5,7 +5,7 @@
  * `GIT_ASKPASS` helper reads it from the child environment, and every other
  * credential helper is disabled for that one invocation so the host's
  * keychain prompts cannot interfere.
- * @module dsh-github/git
+ * @module dsh-gh/git
  */
 import { spawn } from 'node:child_process'
 import { chmod, rm, writeFile } from 'node:fs/promises'
@@ -155,12 +155,12 @@ export interface PushResult {
  * @returns the script path.
  */
 async function writeAskpass(): Promise<string> {
-  const path = join(tmpdir(), `dsh-github-askpass-${randomUUID()}.sh`)
+  const path = join(tmpdir(), `dsh-gh-askpass-${randomUUID()}.sh`)
   const script = [
     '#!/bin/sh',
     'case "$1" in',
     '  [Uu]sername*) printf \'%s\' "x-access-token" ;;',
-    '  *) printf \'%s\' "$DSH_GITHUB_TOKEN" ;;',
+    '  *) printf \'%s\' "$DSH_GH_TOKEN" ;;',
     'esac',
     '',
   ].join('\n')
@@ -194,7 +194,7 @@ export async function pushBranch(options: PushOptions): Promise<PushResult> {
       timeoutMs: options.timeoutMs ?? 120_000,
       env: {
         GIT_ASKPASS: askpass,
-        DSH_GITHUB_TOKEN: options.token,
+        DSH_GH_TOKEN: options.token,
         GIT_TERMINAL_PROMPT: '0',
         GIT_CONFIG_NOSYSTEM: '1',
       },

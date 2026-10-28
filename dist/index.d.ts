@@ -1,15 +1,15 @@
 /**
- * `dsh-github` — GitHub for DeepSeek Harness.
+ * `dsh-gh` — GitHub for DeepSeek Harness.
  *
  * The host half owns the credential, the `gh` execution layer, the tool
  * surface, the write-approval gate, the login routes, and the model guidance.
  * The browser half (`lib/client.js`) renders the login button, overlay, and
  * settings card and talks to the routes registered here.
- * @module dsh-github
+ * @module dsh-gh
  */
 import { type PluginConfig } from './config.js';
 /** Cordis plugin name; also the profile row id. */
-export declare const name = "dsh-github";
+export declare const name = "dsh-gh";
 /** The tool registry is the only hard requirement. */
 export declare const inject: string[];
 /** Structural view of the services this plugin optionally consumes. */

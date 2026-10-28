@@ -1,6 +1,6 @@
 /**
  * System-prompt guidance for the GitHub tools.
- * @module dsh-github/prompt
+ * @module dsh-gh/prompt
  */
 /** The section text shown to the model when the plugin is active. */
 export declare const PROMPT_TEXT: string;

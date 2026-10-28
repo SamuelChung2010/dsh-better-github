@@ -4,7 +4,7 @@
  * The login panel and settings card talk to these routes over same-origin
  * `fetch`. The token never crosses this boundary: responses carry status,
  * login, scopes, and the device-flow code only.
- * @module dsh-github/routes
+ * @module dsh-gh/routes
  */
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -14,7 +14,7 @@ import { runGh } from './gh.js'
 import type { ResolvedConfig } from './config.js'
 
 /** Route prefix owned by this plugin. */
-export const ROUTE_PREFIX = '/dsh-github'
+export const ROUTE_PREFIX = '/dsh-gh'
 
 /** The web server seam this plugin consumes. */
 interface WebServerLike {

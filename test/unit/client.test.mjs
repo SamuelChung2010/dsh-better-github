@@ -59,8 +59,8 @@ function fakeContext() {
 
 test('the bundle registers the composer button, overlay, and settings card', () => {
   const { registration, module, appended } = loadBundle()
-  assert.equal(registration.id, '@contraliz/dsh-github')
-  assert.equal(module.name, 'dsh-github')
+  assert.equal(registration.id, 'dsh-gh')
+  assert.equal(module.name, 'dsh-gh')
   assert.deepEqual([...module.inject], ['slots', 'locale'])
 
   const { ctx, slots, effects } = fakeContext()

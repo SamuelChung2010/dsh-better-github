@@ -1,8 +1,9 @@
 /**
  * Write tools: API commits, git push, checks, workflows, and the raw API escape hatch.
- * @module dsh-github/tools/write
+ * @module dsh-gh/tools/write
  */
 import { ghApi, ghJson, runGh } from '../gh.js';
+import { isMutatingCall } from '../approval.js';
 import { pushBranch, readWorkspace } from '../git.js';
 import { OUTPUT, cap, err, optionalBool, optionalInt, optionalString, requiredString, resolveRepo, requireAuth, } from './shared.js';
 /**
@@ -285,6 +286,10 @@ export function workflowTool(runtime) {
         output: OUTPUT,
         timeoutMs: 120_000,
         async execute(args, exec) {
+            const action = optionalString(args, 'action') ?? 'list-runs';
+            if (runtime.config.readOnly && isMutatingCall('gh_workflow', { action })) {
+                return err('read-only', `GitHub Actions action "${action}" changes repository state and this deployment is read-only`, 'An administrator can enable writes by setting `readOnly: false` in the plugin configuration.');
+            }
             const auth = await requireAuth(runtime, exec);
             if (!auth.ok)
                 return auth.error;
@@ -292,7 +297,6 @@ export function workflowTool(runtime) {
             if (!resolution.ok)
                 return resolution.error;
             const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const action = optionalString(args, 'action') ?? 'list-runs';
             const repo = resolution.repo;
             if (action === 'list-workflows') {
                 const workflows = await ghJson(['workflow', 'list', '-R', repo, '--json', 'name,state,id,path'], opts);
@@ -362,6 +366,10 @@ export function apiTool(runtime) {
         output: OUTPUT,
         timeoutMs: 120_000,
         async execute(args, exec) {
+            const method = (optionalString(args, 'method') ?? 'GET').toUpperCase();
+            if (runtime.config.readOnly && isMutatingCall('gh_api', { method })) {
+                return err('read-only', `GitHub API ${method} changes state and this deployment is read-only`, 'An administrator can enable writes by setting `readOnly: false` in the plugin configuration.');
+            }
             const auth = await requireAuth(runtime, exec);
             if (!auth.ok)
                 return auth.error;
@@ -370,7 +378,6 @@ export function apiTool(runtime) {
                 return err('bad-args', '`path` is required');
             if (path.startsWith('/') || path.includes('..'))
                 return err('bad-args', 'pass a path relative to the API root, without a leading slash or `..`');
-            const method = (optionalString(args, 'method') ?? 'GET').toUpperCase();
             const body = typeof args.body === 'object' && args.body !== null ? args.body : undefined;
             const data = await ghApi(path, {
                 token: auth.auth.token,

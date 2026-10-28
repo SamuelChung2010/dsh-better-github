@@ -1,6 +1,6 @@
 /**
  * Shared helpers for the model-facing tool surface.
- * @module dsh-github/tools/shared
+ * @module dsh-gh/tools/shared
  */
 import type { AuthRecord, ContentBlock, JsonSchema, ResolvedAuth, ToolErrorValue, ToolExecutionLike } from '../types.js';
 import type { ResolvedConfig } from '../config.js';

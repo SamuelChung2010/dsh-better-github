@@ -1,6 +1,6 @@
 /**
  * Pull-request and issue tools.
- * @module dsh-github/tools/pulls
+ * @module dsh-gh/tools/pulls
  */
 import { ghApi, ghGraphql, ghJson, runGh } from '../gh.js';
 import { readWorkspace } from '../git.js';
@@ -50,6 +50,28 @@ function snapshot(pr) {
         autoMerge: pr.autoMergeRequest ?? undefined,
     };
 }
+/** Fields requested by `gh pr list` — enough to triage without reading each PR. */
+const PR_LIST_FIELDS = [
+    'number', 'title', 'state', 'isDraft', 'author', 'baseRefName', 'headRefName',
+    'url', 'createdAt', 'updatedAt', 'labels', 'reviewDecision',
+].join(',');
+/** A compact row for `gh_pr` `action: "list"`. */
+function listSnapshot(pr) {
+    return {
+        number: pr.number ?? 0,
+        title: pr.title ?? '',
+        state: pr.state ?? '',
+        draft: pr.isDraft === true,
+        author: pr.author?.login ?? '',
+        base: pr.baseRefName ?? '',
+        head: pr.headRefName ?? '',
+        reviewDecision: pr.reviewDecision ?? '',
+        labels: (pr.labels ?? []).map((label) => label.name ?? '').filter(Boolean),
+        url: pr.url ?? '',
+        createdAt: pr.createdAt ?? '',
+        updatedAt: pr.updatedAt ?? '',
+    };
+}
 /** Read one PR snapshot. */
 async function readPr(repo, number, opts) {
     return ghJson(['pr', 'view', String(number), '-R', repo, '--json', PR_FIELDS], opts);
@@ -60,28 +82,34 @@ async function defaultBranch(repo, opts) {
     return data.default_branch ?? 'main';
 }
 /**
- * `gh_pr` — read a pull request with its files, diff, checks, reviews, and review threads.
+ * `gh_pr` — list pull requests or read one with its files, diff, checks, reviews, and threads.
  * @param runtime - plugin runtime.
  * @returns the tool definition.
  */
 export function prTool(runtime) {
     return {
         name: 'gh_pr',
-        description: 'Read a pull request: metadata, changed files, unified diff, CI checks, reviews, review threads, and comments. '
-            + 'Select sections with `include` to keep the result small.',
+        description: 'List pull requests (`action: "list"`, filtered by state/author/label/base) or read one '
+            + '(`action: "read"`, with its metadata, changed files, unified diff, CI checks, reviews, review threads, and comments). '
+            + 'Select sections with `include` to keep a read small.',
         parameters: {
             type: 'object',
             additionalProperties: false,
             properties: {
                 repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Pull request number.' },
+                action: { type: 'string', enum: ['read', 'list'], description: '`read` one pull request by `number` (default), or `list` pull requests.' },
+                number: { type: 'integer', description: 'Pull request number (required for `action: "read"`).' },
+                state: { type: 'string', enum: ['open', 'closed', 'merged', 'all'], description: 'For list: which pull requests to return (default `open`).' },
+                author: { type: 'string', description: 'For list: only pull requests by this login.' },
+                label: { type: 'string', description: 'For list: only pull requests with this label.' },
+                base: { type: 'string', description: 'For list: only pull requests targeting this branch.' },
+                limit: { type: 'integer', description: 'For list: maximum pull requests (default 20, max 100).' },
                 include: {
                     type: 'array',
                     description: 'Sections to include. Defaults to metadata, files, checks, reviews.',
                     items: { type: 'string', enum: ['metadata', 'files', 'diff', 'checks', 'reviews', 'threads', 'comments'] },
                 },
             },
-            required: ['number'],
         },
         output: OUTPUT,
         timeoutMs: 90_000,
@@ -92,10 +120,29 @@ export function prTool(runtime) {
             const resolution = await resolveRepo(runtime, exec, args.repo);
             if (!resolution.ok)
                 return resolution.error;
+            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
+            const action = optionalString(args, 'action') ?? 'read';
+            if (action === 'list') {
+                const limit = optionalInt(args, 'limit', 20, 100);
+                const cmd = ['pr', 'list', '-R', resolution.repo, '--limit', String(limit), '--json', PR_LIST_FIELDS];
+                const state = optionalString(args, 'state');
+                if (state !== undefined)
+                    cmd.push('--state', state);
+                const author = optionalString(args, 'author');
+                if (author !== undefined)
+                    cmd.push('--author', author);
+                const label = optionalString(args, 'label');
+                if (label !== undefined)
+                    cmd.push('--label', label);
+                const base = optionalString(args, 'base');
+                if (base !== undefined)
+                    cmd.push('--base', base);
+                const prs = await ghJson(cmd, opts);
+                return { status: 'ok', repo: resolution.repo, action: 'list', count: prs.length, pullRequests: prs.map(listSnapshot) };
+            }
             const number = optionalInt(args, 'number', 0, 1_000_000);
             if (number <= 0)
-                return err('bad-args', '`number` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
+                return err('bad-args', '`number` is required when `action` is "read"');
             const requested = Array.isArray(args.include) ? args.include.filter((item) => typeof item === 'string') : [];
             const include = new Set(requested.length > 0 ? requested : ['metadata', 'files', 'checks', 'reviews']);
             const pr = await readPr(resolution.repo, number, opts);
@@ -294,15 +341,54 @@ export function prUpdateTool(runtime) {
     };
 }
 /**
- * `gh_pr_review` — submit a review or resolve/unresolve a review thread.
+ * Validate the inline `comments` argument of `gh_pr_review`.
+ *
+ * The GitHub review endpoint takes inline comments as `{ path, body, line, side }`
+ * entries on the same request, so one call produces a review with all of them.
+ * @param raw - the raw argument value.
+ * @returns normalized comments, or a canonical error value.
+ */
+export function parseReviewComments(raw) {
+    if (raw === undefined || raw === null)
+        return { ok: true, comments: [] };
+    if (!Array.isArray(raw))
+        return { ok: false, error: err('bad-args', '`comments` must be an array of inline review comments') };
+    const comments = [];
+    for (const entry of raw) {
+        if (typeof entry !== 'object' || entry === null) {
+            return { ok: false, error: err('bad-args', 'every inline comment must be an object with `path`, `line`, and `body`') };
+        }
+        const record = entry;
+        const path = typeof record.path === 'string' ? record.path.trim() : '';
+        const body = typeof record.body === 'string' ? record.body.trim() : '';
+        const line = typeof record.line === 'number' ? record.line : Number(record.line);
+        if (path === '')
+            return { ok: false, error: err('bad-args', 'every inline comment needs a non-empty `path`') };
+        if (body === '')
+            return { ok: false, error: err('bad-args', `inline comment on "${path}" needs a non-empty \`body\``) };
+        if (!Number.isInteger(line) || line < 1) {
+            return { ok: false, error: err('bad-args', `inline comment on "${path}" needs a positive integer \`line\``) };
+        }
+        const side = record.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+        const startLine = typeof record.startLine === 'number' ? record.startLine : Number(record.startLine);
+        const hasStart = record.startLine !== undefined && Number.isFinite(startLine);
+        if (hasStart && (startLine < 1 || startLine > line)) {
+            return { ok: false, error: err('bad-args', `inline comment on "${path}" needs \`startLine\` between 1 and \`line\``) };
+        }
+        comments.push({ path, body, line, side, ...hasStart ? { startLine } : {} });
+    }
+    return { ok: true, comments };
+}
+/**
+ * `gh_pr_review` — submit a review (optionally with inline comments) or resolve/unresolve a thread.
  * @param runtime - plugin runtime.
  * @returns the tool definition.
  */
 export function prReviewTool(runtime) {
     return {
         name: 'gh_pr_review',
-        description: 'Submit a pull request review (`approve`, `comment`, `request-changes`) with an optional body, '
-            + 'or resolve/unresolve one review thread by id.',
+        description: 'Submit a pull request review (`approve`, `comment`, `request-changes`) with an optional body and optional '
+            + 'inline `comments` on specific diff lines, or resolve/unresolve one review thread by id.',
         parameters: {
             type: 'object',
             additionalProperties: false,
@@ -310,8 +396,24 @@ export function prReviewTool(runtime) {
                 repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
                 number: { type: 'integer', description: 'Pull request number.' },
                 action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'], description: 'What to do.' },
-                body: { type: 'string', description: 'Review body (required for comment and request-changes).' },
+                body: { type: 'string', description: 'Review body (required for request-changes; otherwise optional when `comments` is given).' },
                 threadId: { type: 'string', description: 'Review thread id for resolve/unresolve.' },
+                comments: {
+                    type: 'array',
+                    description: 'Inline comments attached to this review in the same call. Each needs `path`, `line`, and `body`.',
+                    items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            path: { type: 'string', description: 'Repository-relative path in the diff.' },
+                            line: { type: 'integer', description: 'Line number on the chosen `side`.' },
+                            side: { type: 'string', enum: ['LEFT', 'RIGHT'], description: 'Diff side; defaults to RIGHT (the new file).' },
+                            startLine: { type: 'integer', description: 'First line of a multi-line comment; must be at most `line`.' },
+                            body: { type: 'string', description: 'Comment body (Markdown).' },
+                        },
+                        required: ['path', 'line', 'body'],
+                    },
+                },
             },
             required: ['number', 'action'],
         },
@@ -339,12 +441,33 @@ export function prReviewTool(runtime) {
                 await ghGraphql(mutation, { id: threadId }, opts);
                 return { status: 'ok', repo: resolution.repo, number, action, threadId, resolved: action === 'resolve-thread' };
             }
+            const parsed = parseReviewComments(args.comments);
+            if (!parsed.ok)
+                return parsed.error;
+            const comments = parsed.comments;
             const body = optionalString(args, 'body') ?? '';
-            if (action !== 'approve' && body === '')
-                return err('bad-args', `a review body is required for "${action}"`);
+            if (action === 'request-changes' && body === '') {
+                return err('bad-args', 'a review body is required for "request-changes" even when inline comments are given');
+            }
+            if (action !== 'request-changes' && body === '' && comments.length === 0) {
+                return err('bad-args', `a review body or at least one inline comment is required for "${action}"`);
+            }
             const event = action === 'approve' ? 'APPROVE' : action === 'request-changes' ? 'REQUEST_CHANGES' : 'COMMENT';
-            const review = await ghApi(`repos/${resolution.repo}/pulls/${number}/reviews`, { ...opts, method: 'POST', body: { event, ...body !== '' ? { body } : {} } });
-            return { status: 'ok', repo: resolution.repo, number, action, reviewId: review.id ?? 0, state: review.state ?? event, url: review.html_url ?? '' };
+            const review = await ghApi(`repos/${resolution.repo}/pulls/${number}/reviews`, {
+                ...opts,
+                method: 'POST',
+                body: { event, ...body !== '' ? { body } : {}, ...comments.length > 0 ? { comments } : {} },
+            });
+            return {
+                status: 'ok',
+                repo: resolution.repo,
+                number,
+                action,
+                reviewId: review.id ?? 0,
+                state: review.state ?? event,
+                url: review.html_url ?? '',
+                inlineComments: comments.length,
+            };
         },
     };
 }
@@ -356,7 +479,7 @@ export function prReviewTool(runtime) {
 export function prCommentTool(runtime) {
     return {
         name: 'gh_pr_comment',
-        description: 'Add a comment to a pull request conversation (not an inline review comment).',
+        description: 'Add a comment to a pull request conversation (not an inline review comment — pass `comments` to `gh_pr_review` for those).',
         parameters: {
             type: 'object',
             additionalProperties: false,

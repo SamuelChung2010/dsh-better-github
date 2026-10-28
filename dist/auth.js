@@ -4,16 +4,18 @@
  * Three sources converge on one record: an existing GitHub CLI login, a
  * pasted personal access token, or the OAuth device flow. The token is stored
  * in the DSH credential store when the host exposes it, otherwise in
- * `$DSH_HOME/.dsh-github/auth.json` with owner-only permissions. It is never
+ * `$DSH_HOME/.dsh-gh/auth.json` with owner-only permissions. It is never
  * returned to the browser half, written to a tool result, or logged.
- * @module dsh-github/auth
+ * @module dsh-gh/auth
  */
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { apiBase, ghJson, redact, runGh, webBase } from './gh.js';
 /** Credential record key used with the DSH credentials seam. */
-const CREDENTIAL_KEY = 'dsh-github/auth';
+const CREDENTIAL_KEY = 'dsh-gh/auth';
+/** Key written before the plugin was renamed; read once so an existing login survives. */
+const LEGACY_CREDENTIAL_KEY = 'dsh-github/auth';
 /** Session cache lifetime for a resolved credential. */
 const RESOLVE_TTL_MS = 30_000;
 /**
@@ -21,8 +23,15 @@ const RESOLVE_TTL_MS = 30_000;
  * @returns the absolute path under the DSH home directory.
  */
 export function authFilePath() {
-    const home = process.env.DSH_HOME !== undefined && process.env.DSH_HOME.trim() !== '' ? process.env.DSH_HOME.trim() : join(homedir(), '.dsh');
-    return join(home, '.dsh-github', 'auth.json');
+    return join(dshHome(), '.dsh-gh', 'auth.json');
+}
+/** The credential file written before the rename. */
+function legacyAuthFilePath() {
+    return join(dshHome(), '.dsh-github', 'auth.json');
+}
+/** Resolve the DSH home directory. */
+function dshHome() {
+    return process.env.DSH_HOME !== undefined && process.env.DSH_HOME.trim() !== '' ? process.env.DSH_HOME.trim() : join(homedir(), '.dsh');
 }
 /** Whether a value is a usable stored payload. */
 function isStoredPayload(value) {
@@ -68,23 +77,27 @@ export class AuthStore {
     async load() {
         const credentials = this.#credentials;
         if (credentials?.readRecord !== undefined) {
+            for (const key of [CREDENTIAL_KEY, LEGACY_CREDENTIAL_KEY]) {
+                try {
+                    const record = await credentials.readRecord(key);
+                    if (isStoredPayload(record?.payload))
+                        return { ...record.payload, version: 1 };
+                }
+                catch {
+                    // Try the next key, then the file records.
+                }
+            }
+        }
+        for (const path of [authFilePath(), legacyAuthFilePath()]) {
             try {
-                const record = await credentials.readRecord(CREDENTIAL_KEY);
-                if (isStoredPayload(record?.payload))
-                    return { ...record.payload, version: 1 };
+                const text = await readFile(path, 'utf8');
+                const parsed = JSON.parse(text);
+                if (isStoredPayload(parsed))
+                    return { ...parsed, version: 1 };
             }
             catch {
-                // Fall through to the file record.
+                // Try the next path.
             }
-        }
-        try {
-            const text = await readFile(authFilePath(), 'utf8');
-            const parsed = JSON.parse(text);
-            if (isStoredPayload(parsed))
-                return { ...parsed, version: 1 };
-        }
-        catch {
-            // No stored record.
         }
         return null;
     }
@@ -121,21 +134,37 @@ export class AuthStore {
             await writeFile(path, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
             await chmod(path, 0o600).catch(() => { });
         }
+        await this.#dropLegacy(credentials);
         this.#cached = { record, at: Date.now() };
+    }
+    /** Remove the pre-rename record after a successful save. */
+    async #dropLegacy(credentials) {
+        if (credentials?.deleteRecord !== undefined) {
+            try {
+                await credentials.deleteRecord(LEGACY_CREDENTIAL_KEY);
+            }
+            catch {
+                // Ignore: the legacy file record is removed below.
+            }
+        }
+        await rm(legacyAuthFilePath(), { force: true }).catch(() => { });
     }
     /** Remove the stored record from every backend. */
     async clear() {
         this.#cached = null;
         const credentials = this.#credentials;
         if (credentials?.deleteRecord !== undefined) {
-            try {
-                await credentials.deleteRecord(CREDENTIAL_KEY);
-            }
-            catch {
-                // Ignore: the file record is removed below.
+            for (const key of [CREDENTIAL_KEY, LEGACY_CREDENTIAL_KEY]) {
+                try {
+                    await credentials.deleteRecord(key);
+                }
+                catch {
+                    // Ignore: the file record is removed below.
+                }
             }
         }
         await rm(authFilePath(), { force: true }).catch(() => { });
+        await rm(legacyAuthFilePath(), { force: true }).catch(() => { });
     }
     /** Drop the in-memory cache so the next resolution re-reads storage. */
     invalidate() {
@@ -231,7 +260,7 @@ export async function validateToken(token, host) {
                 authorization: `Bearer ${token}`,
                 accept: 'application/vnd.github+json',
                 'x-github-api-version': '2022-11-28',
-                'user-agent': 'dsh-github',
+                'user-agent': 'dsh-gh',
             },
             signal: AbortSignal.timeout(15_000),
         });
@@ -297,7 +326,7 @@ export class DeviceFlowSession {
         try {
             response = await fetch(`${webBase(this.#host)}/login/oauth/access_token`, {
                 method: 'POST',
-                headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'dsh-github' },
+                headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'dsh-gh' },
                 body: JSON.stringify({
                     client_id: this.#clientId,
                     device_code: this.#deviceCode,
@@ -345,7 +374,7 @@ export async function startDeviceFlow(options) {
     }
     const response = await fetch(`${webBase(options.host)}/login/device/code`, {
         method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'dsh-github' },
+        headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'dsh-gh' },
         body: JSON.stringify({ client_id: options.clientId, scope: options.scopes.join(' ') }),
         signal: AbortSignal.timeout(15_000),
     });

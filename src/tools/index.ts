@@ -1,6 +1,6 @@
 /**
  * The tool surface assembled for one plugin instance.
- * @module dsh-github/tools
+ * @module dsh-gh/tools
  */
 import type { ToolDefinitionLike } from '../types.js'
 import { GhError } from '../gh.js'
@@ -23,6 +23,15 @@ export const WRITE_TOOLS = new Set([
   'gh_workflow',
   'gh_api',
 ])
+
+/**
+ * Tools that mix reads and writes.
+ *
+ * They stay registered in a read-only deployment because their read actions
+ * are useful (`gh_workflow` `logs`, GET `gh_api`), and each tool refuses its
+ * own mutating actions when `readOnly` is set.
+ */
+export const MIXED_TOOLS = new Set(['gh_workflow', 'gh_api'])
 
 /**
  * Translate a failed `gh` invocation into the canonical error value.

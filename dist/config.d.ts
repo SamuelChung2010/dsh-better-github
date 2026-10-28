@@ -3,7 +3,7 @@
  *
  * Hand-rolled validation keeps the package free of `@deepseek-ai/schemastery`
  * at runtime; the shape is a plain object the Cordis loader hands to `apply`.
- * @module dsh-github/config
+ * @module dsh-gh/config
  */
 /** Where the plugin looks for a credential, in order. */
 export type AuthSource = 'stored' | 'gh' | 'env';

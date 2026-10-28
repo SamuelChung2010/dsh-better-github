@@ -41,27 +41,44 @@ test('apply registers the full read/write surface', async () => {
     assert.equal(record.listeners[0].event, 'tools/pre-execute')
     assert.equal(record.routes.length, 1)
     assert.equal(record.routes[0].kind, 'prefix')
-    assert.equal(record.routes[0].path, '/dsh-github')
+    assert.equal(record.routes[0].path, '/dsh-gh')
     assert.equal(record.sections.length, 1)
-    assert.equal(record.sections[0].name, 'dsh-github')
+    assert.equal(record.sections[0].name, 'dsh-gh')
     assert.match(record.sections[0].text, /gh_push_files/)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
 })
 
-test('readOnly registers no write tools and no approval gate', async () => {
+test('readOnly keeps the mixed read/write tools, drops pure writes, and registers no gate', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-gh-ro-'))
   process.env.DSH_HOME = home
   try {
     const { ctx, record } = fakeHost()
-    apply(ctx, { readOnly: true })
+    apply(ctx, { readOnly: true, authSources: ['stored'] })
     const names = record.tools.map((tool) => tool.name)
-    assert.equal(names.length, 9)
+    assert.equal(names.length, 11)
     assert.equal(names.includes('gh_push_files'), false)
     assert.equal(names.includes('gh_pr_merge'), false)
     assert.equal(names.includes('gh_pr'), true)
+    assert.equal(names.includes('gh_workflow'), true)
+    assert.equal(names.includes('gh_api'), true)
     assert.equal(record.listeners.length, 0)
+
+    // Reading CI is still possible; mutating it is refused by the tool itself.
+    const signal = new AbortController().signal
+    const workflow = record.tools.find((tool) => tool.name === 'gh_workflow')
+    const rerun = await workflow.execute({ action: 'rerun', runId: 1 }, { signal })
+    assert.equal(rerun.status, 'error')
+    assert.equal(rerun.code, 'read-only')
+    const logs = await workflow.execute({ action: 'logs', runId: 1 }, { signal })
+    assert.equal(logs.code, 'not-connected')
+
+    const api = record.tools.find((tool) => tool.name === 'gh_api')
+    const post = await api.execute({ path: 'user', method: 'POST' }, { signal })
+    assert.equal(post.code, 'read-only')
+    const get = await api.execute({ path: 'user' }, { signal })
+    assert.equal(get.code, 'not-connected')
   } finally {
     await rm(home, { recursive: true, force: true })
   }

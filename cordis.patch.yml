@@ -1,10 +1,10 @@
-# dsh-github bundle layer.
+# dsh-gh bundle layer.
 #
 # `name` is the package name resolved through the profile's node_modules, not a
 # path. The browser half needs no row here: the module loader discovers it from
 # `exports["./client"]` plus the `dsh.client` declaration in package.json.
 - insert:
-    - id: dsh-github
-      name: '@contraliz/dsh-github'
+    - id: dsh-gh
+      name: 'dsh-gh'
       config:
         host: github.com

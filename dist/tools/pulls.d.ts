@@ -1,7 +1,7 @@
-import type { ToolDefinitionLike } from '../types.js';
+import type { ToolDefinitionLike, ToolErrorValue } from '../types.js';
 import { type ToolRuntime } from './shared.js';
 /**
- * `gh_pr` — read a pull request with its files, diff, checks, reviews, and review threads.
+ * `gh_pr` — list pull requests or read one with its files, diff, checks, reviews, and threads.
  * @param runtime - plugin runtime.
  * @returns the tool definition.
  */
@@ -18,8 +18,33 @@ export declare function prCreateTool(runtime: ToolRuntime): ToolDefinitionLike;
  * @returns the tool definition.
  */
 export declare function prUpdateTool(runtime: ToolRuntime): ToolDefinitionLike;
+/** One inline review comment attached to a review. */
+export interface ReviewCommentInput {
+    path: string;
+    body: string;
+    line: number;
+    side: 'LEFT' | 'RIGHT';
+    startLine?: number;
+}
+/** Outcome of validating the `comments` argument. */
+export type ReviewCommentsResult = {
+    ok: true;
+    comments: ReviewCommentInput[];
+} | {
+    ok: false;
+    error: ToolErrorValue;
+};
 /**
- * `gh_pr_review` — submit a review or resolve/unresolve a review thread.
+ * Validate the inline `comments` argument of `gh_pr_review`.
+ *
+ * The GitHub review endpoint takes inline comments as `{ path, body, line, side }`
+ * entries on the same request, so one call produces a review with all of them.
+ * @param raw - the raw argument value.
+ * @returns normalized comments, or a canonical error value.
+ */
+export declare function parseReviewComments(raw: unknown): ReviewCommentsResult;
+/**
+ * `gh_pr_review` — submit a review (optionally with inline comments) or resolve/unresolve a thread.
  * @param runtime - plugin runtime.
  * @returns the tool definition.
  */

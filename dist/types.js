@@ -7,7 +7,7 @@
  * definitions therefore use the documented raw JSON-Schema form of the tool
  * registry instead of `defineTool`, and every structure below mirrors that
  * contract structurally.
- * @module dsh-github/types
+ * @module dsh-gh/types
  */
 export {};
 //# sourceMappingURL=types.js.map

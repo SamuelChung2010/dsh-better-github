@@ -55,7 +55,7 @@ test('the credentials seam takes precedence over the file', async () => {
     const store = new AuthStore({ get: (name) => (name === 'credentials' ? credentials : undefined) }, resolveConfig({ authSources: ['stored'] }))
     await store.save({ ...record, login: 'seam-user' })
     assert.equal(records.size, 1)
-    assert.equal(records.get('dsh-github/auth').kind, 'grant')
+    assert.equal(records.get('dsh-gh/auth').kind, 'grant')
     assert.equal((await store.load()).login, 'seam-user')
     await store.clear()
     assert.equal(records.size, 0)
@@ -65,7 +65,7 @@ test('the credentials seam takes precedence over the file', async () => {
 test('a malformed file is ignored instead of throwing', async () => {
   await withHome(async (home) => {
     const { mkdir, writeFile } = await import('node:fs/promises')
-    await mkdir(join(home, '.dsh-github'), { recursive: true })
+    await mkdir(join(home, '.dsh-gh'), { recursive: true })
     await writeFile(authFilePath(), '{"token": ""}', 'utf8')
     const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
     assert.equal(await store.load(), null)
@@ -78,5 +78,36 @@ test('the file record never contains a refresh token unless one was set', async 
     await store.save(record)
     const raw = await readFile(authFilePath(), 'utf8')
     assert.equal(raw.includes('refreshToken'), false)
+  })
+})
+
+test('a login stored under the pre-rename seam key is read and migrated', async () => {
+  await withHome(async () => {
+    const records = new Map([['dsh-github/auth', { kind: 'grant', payload: record }]])
+    const credentials = {
+      async readRecord(key) { return records.get(key) },
+      async modifyRecord(key, mutate) { records.set(key, await mutate(records.get(key))) },
+      async deleteRecord(key) { records.delete(key) },
+    }
+    const store = new AuthStore({ get: (name) => (name === 'credentials' ? credentials : undefined) }, resolveConfig({ authSources: ['stored'] }))
+    assert.equal((await store.load()).login, 'octocat')
+    await store.save({ ...record, login: 'renamed' })
+    assert.equal(records.has('dsh-github/auth'), false)
+    assert.equal(records.get('dsh-gh/auth').payload.login, 'renamed')
+  })
+})
+
+test('a login stored in the pre-rename file is read and migrated', async () => {
+  await withHome(async (home) => {
+    const legacyDir = join(home, '.dsh-github')
+    const legacyPath = join(legacyDir, 'auth.json')
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    await mkdir(legacyDir, { recursive: true })
+    await writeFile(legacyPath, `${JSON.stringify(record)}\n`, 'utf8')
+    const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
+    assert.equal((await store.load()).login, 'octocat')
+    await store.save({ ...record, login: 'renamed' })
+    assert.equal(JSON.parse(await readFile(authFilePath(), 'utf8')).login, 'renamed')
+    await assert.rejects(stat(legacyPath), { code: 'ENOENT' })
   })
 })

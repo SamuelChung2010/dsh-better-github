@@ -6,7 +6,7 @@
  * projections. The token is passed through `GH_TOKEN` (never argv), the child
  * environment is scrubbed of ambient GitHub tokens, and captured output is
  * redacted before it can reach a tool result or the log.
- * @module dsh-github/gh
+ * @module dsh-gh/gh
  */
 import { spawn } from 'node:child_process';
 /** Ambient variables that would silently override or leak a credential. */

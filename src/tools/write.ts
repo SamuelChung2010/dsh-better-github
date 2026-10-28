@@ -1,8 +1,9 @@
 /**
  * Write tools: API commits, git push, checks, workflows, and the raw API escape hatch.
- * @module dsh-github/tools/write
+ * @module dsh-gh/tools/write
  */
 import { ghApi, ghJson, runGh } from '../gh.js'
+import { isMutatingCall } from '../approval.js'
 import { pushBranch, readWorkspace } from '../git.js'
 import type { ToolDefinitionLike } from '../types.js'
 import {
@@ -295,12 +296,19 @@ export function workflowTool(runtime: ToolRuntime): ToolDefinitionLike {
     output: OUTPUT,
     timeoutMs: 120_000,
     async execute(args, exec) {
+      const action = optionalString(args, 'action') ?? 'list-runs'
+      if (runtime.config.readOnly && isMutatingCall('gh_workflow', { action })) {
+        return err(
+          'read-only',
+          `GitHub Actions action "${action}" changes repository state and this deployment is read-only`,
+          'An administrator can enable writes by setting `readOnly: false` in the plugin configuration.',
+        )
+      }
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
       const resolution = await resolveRepo(runtime, exec, args.repo)
       if (!resolution.ok) return resolution.error
       const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal }
-      const action = optionalString(args, 'action') ?? 'list-runs'
       const repo = resolution.repo
       if (action === 'list-workflows') {
         const workflows = await ghJson<Array<{ name?: string; state?: string; id?: number; path?: string }>>(
@@ -371,12 +379,19 @@ export function apiTool(runtime: ToolRuntime): ToolDefinitionLike {
     output: OUTPUT,
     timeoutMs: 120_000,
     async execute(args, exec) {
+      const method = (optionalString(args, 'method') ?? 'GET').toUpperCase()
+      if (runtime.config.readOnly && isMutatingCall('gh_api', { method })) {
+        return err(
+          'read-only',
+          `GitHub API ${method} changes state and this deployment is read-only`,
+          'An administrator can enable writes by setting `readOnly: false` in the plugin configuration.',
+        )
+      }
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
       const path = requiredString(args, 'path')
       if (path === null) return err('bad-args', '`path` is required')
       if (path.startsWith('/') || path.includes('..')) return err('bad-args', 'pass a path relative to the API root, without a leading slash or `..`')
-      const method = (optionalString(args, 'method') ?? 'GET').toUpperCase()
       const body = typeof args.body === 'object' && args.body !== null ? args.body as Record<string, unknown> : undefined
       const data = await ghApi<unknown>(path, {
         token: auth.auth.token,

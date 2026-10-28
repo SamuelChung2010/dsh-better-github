@@ -6,8 +6,9 @@ import { test } from 'node:test'
 import { AuthStore } from '../../dist/auth.js'
 import { resolveConfig } from '../../dist/config.js'
 import { createRuntime } from '../../dist/tools/shared.js'
-import { createTools, WRITE_TOOLS } from '../../dist/tools/index.js'
-import { actionAllowed, approvalReason, registerApprovalGate } from '../../dist/approval.js'
+import { createTools, MIXED_TOOLS, WRITE_TOOLS } from '../../dist/tools/index.js'
+import { actionAllowed, approvalReason, isMutatingCall, registerApprovalGate } from '../../dist/approval.js'
+import { parseReviewComments } from '../../dist/tools/pulls.js'
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-gh-tools-'))
 process.env.DSH_HOME = root
@@ -46,6 +47,51 @@ test('write tools are exactly the mutating surface', () => {
   for (const name of WRITE_TOOLS) assert.ok(names.has(name))
 })
 
+test('mixed tools are the ones that read and write', () => {
+  assert.deepEqual([...MIXED_TOOLS].sort(), ['gh_api', 'gh_workflow'])
+  for (const name of MIXED_TOOLS) assert.ok(WRITE_TOOLS.has(name))
+  for (const name of WRITE_TOOLS) {
+    if (!MIXED_TOOLS.has(name)) assert.equal(isMutatingCall(name, {}), true)
+  }
+  assert.equal(isMutatingCall('gh_workflow', { action: 'logs' }), false)
+  assert.equal(isMutatingCall('gh_workflow', { action: 'rerun' }), true)
+  assert.equal(isMutatingCall('gh_workflow', {}), false)
+  assert.equal(isMutatingCall('gh_api', { method: 'GET' }), false)
+  assert.equal(isMutatingCall('gh_api', { method: 'delete' }), true)
+  assert.equal(isMutatingCall('gh_pr', {}), false)
+})
+
+test('gh_pr lists as well as reads, and reviews accept inline comments', () => {
+  const pr = tools.find((tool) => tool.name === 'gh_pr')
+  assert.deepEqual(pr.parameters.properties.action.enum, ['read', 'list'])
+  const prRequired = pr.parameters.required ?? []
+  assert.equal(prRequired.includes('number'), false)
+  assert.deepEqual(pr.parameters.properties.state.enum, ['open', 'closed', 'merged', 'all'])
+  const review = tools.find((tool) => tool.name === 'gh_pr_review')
+  assert.equal(review.parameters.properties.comments.type, 'array')
+  assert.deepEqual(review.parameters.properties.comments.items.required, ['path', 'line', 'body'])
+})
+
+test('inline review comments are validated before any API call', () => {
+  assert.deepEqual(parseReviewComments(undefined), { ok: true, comments: [] })
+  const good = parseReviewComments([
+    { path: 'src/a.ts', line: 12, body: 'nit: rename this' },
+    { path: 'src/b.ts', line: 4, side: 'LEFT', body: 'the old line' },
+    { path: 'src/c.ts', line: 9, startLine: 7, body: 'multi-line' },
+  ])
+  assert.equal(good.ok, true)
+  assert.equal(good.comments.length, 3)
+  assert.equal(good.comments[0].side, 'RIGHT')
+  assert.equal(good.comments[1].side, 'LEFT')
+  assert.equal(good.comments[2].startLine, 7)
+  assert.equal(parseReviewComments('nope').ok, false)
+  assert.match(parseReviewComments([{ path: 'a', line: 0, body: 'x' }]).error.code, /^bad-args$/)
+  assert.equal(parseReviewComments([{ path: '', line: 1, body: 'x' }]).ok, false)
+  assert.equal(parseReviewComments([{ path: 'a', line: 1, body: '  ' }]).ok, false)
+  assert.equal(parseReviewComments([{ path: 'a', line: 3, startLine: 9, body: 'x' }]).ok, false)
+  assert.equal(parseReviewComments([null]).ok, false)
+})
+
 test('approval reasons name the target and the effect', () => {
   assert.match(approvalReason('gh_pr_create', { repo: 'cli/cli', title: 'Fix' }), /create pull request "Fix" in cli\/cli/)
   assert.match(approvalReason('gh_pr_merge', { repo: 'cli/cli', number: 7, method: 'squash' }), /merge pull request #7 in cli\/cli \(squash\)/)
@@ -79,7 +125,7 @@ test('the gate asks for writes, delegates reads, and denies unlisted actions', a
 
   const asked = await listener({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
   assert.equal(asked.kind, 'ask')
-  assert.match(asked.reason, /dsh-github: merge pull request #1/)
+  assert.match(asked.reason, /dsh-gh: merge pull request #1/)
 
   const readApi = await listener({ name: 'gh_api', arguments: { method: 'GET', path: 'user' } }, next)
   assert.deepEqual(readApi, { kind: 'allow' })
@@ -90,4 +136,26 @@ test('the gate asks for writes, delegates reads, and denies unlisted actions', a
   const denied = await restricted({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
   assert.equal(denied.kind, 'deny')
   assert.match(denied.reason, /not in allowedActions/)
+})
+
+test('reading CI never prompts; rerun and dispatch do', async () => {
+  const listener = captureGate(config)
+  let delegated = 0
+  const next = async () => { delegated += 1; return { kind: 'allow' } }
+
+  for (const action of ['list-workflows', 'list-runs', 'view-run', 'logs']) {
+    assert.deepEqual(await listener({ name: 'gh_workflow', arguments: { action } }, next), { kind: 'allow' })
+  }
+  assert.equal(delegated, 4)
+  assert.deepEqual(await listener({ name: 'gh_workflow', arguments: {} }, next), { kind: 'allow' })
+
+  for (const action of ['rerun', 'dispatch']) {
+    const decision = await listener({ name: 'gh_workflow', arguments: { action, repo: 'a/b' } }, next)
+    assert.equal(decision.kind, 'ask')
+    assert.match(decision.reason, /run GitHub Actions action/)
+  }
+
+  const restricted = captureGate(resolveConfig({ allowedActions: ['pr.create'] }))
+  assert.equal((await restricted({ name: 'gh_workflow', arguments: { action: 'rerun' } }, next)).kind, 'deny')
+  assert.deepEqual(await restricted({ name: 'gh_workflow', arguments: { action: 'logs' } }, next), { kind: 'allow' })
 })

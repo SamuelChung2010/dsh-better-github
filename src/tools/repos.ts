@@ -1,6 +1,6 @@
 /**
  * Account, repository, file, tree, search, and commit tools.
- * @module dsh-github/tools/repos
+ * @module dsh-gh/tools/repos
  */
 import { ghApi, ghJson, webBase } from '../gh.js'
 import type { ToolDefinitionLike } from '../types.js'

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AuthStore } from './auth.js';
 import type { ResolvedConfig } from './config.js';
 /** Route prefix owned by this plugin. */
-export declare const ROUTE_PREFIX = "/dsh-github";
+export declare const ROUTE_PREFIX = "/dsh-gh";
 /** The web server seam this plugin consumes. */
 interface WebServerLike {
     register(spec: {

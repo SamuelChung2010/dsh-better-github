@@ -12,6 +12,31 @@ const ACTION_BY_TOOL = {
     gh_workflow: 'workflow',
     gh_api: 'api.write',
 };
+/** `gh_workflow` actions that only read and never need approval. */
+export const WORKFLOW_READ_ACTIONS = new Set(['list-workflows', 'list-runs', 'view-run', 'logs']);
+/**
+ * Whether a tool call changes GitHub state.
+ *
+ * Most tools are wholly read-only or wholly mutating, but two are mixed:
+ * `gh_workflow` only mutates for `rerun` and `dispatch`, and `gh_api` only
+ * mutates for a method other than GET/HEAD. Classifying by argument keeps a
+ * read of CI logs from raising a write prompt, and keeps a read-only
+ * deployment able to inspect Actions.
+ * @param tool - the tool name.
+ * @param args - the call arguments.
+ * @returns true when the call needs the approval gate.
+ */
+export function isMutatingCall(tool, args) {
+    if (tool === 'gh_workflow') {
+        const action = typeof args.action === 'string' && args.action.trim() !== '' ? args.action.trim() : 'list-runs';
+        return !WORKFLOW_READ_ACTIONS.has(action);
+    }
+    if (tool === 'gh_api') {
+        const method = String(args.method ?? 'GET').toUpperCase();
+        return method !== 'GET' && method !== 'HEAD';
+    }
+    return ACTION_BY_TOOL[tool] !== undefined;
+}
 /**
  * Whether the configured allowlist permits an action.
  * @param config - plugin configuration.
@@ -70,16 +95,13 @@ export function registerApprovalGate(ctx, config) {
         const action = ACTION_BY_TOOL[exec.name];
         if (action === undefined)
             return next();
-        // A read-only `gh_api` call needs no approval.
-        if (exec.name === 'gh_api') {
-            const method = String(exec.arguments.method ?? 'GET').toUpperCase();
-            if (method === 'GET' || method === 'HEAD')
-                return next();
-        }
+        // Mixed tools (`gh_workflow`, `gh_api`) only prompt for their mutating actions.
+        if (!isMutatingCall(exec.name, exec.arguments))
+            return next();
         if (!actionAllowed(config, action)) {
-            return { kind: 'deny', reason: `dsh-github: action "${action}" is not in allowedActions` };
+            return { kind: 'deny', reason: `dsh-gh: action "${action}" is not in allowedActions` };
         }
-        return { kind: 'ask', reason: `dsh-github: ${approvalReason(exec.name, exec.arguments)}` };
+        return { kind: 'ask', reason: `dsh-gh: ${approvalReason(exec.name, exec.arguments)}` };
     });
 }
 //# sourceMappingURL=approval.js.map

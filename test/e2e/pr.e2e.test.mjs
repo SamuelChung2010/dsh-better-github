@@ -19,7 +19,7 @@ test('e2e: pull request lifecycle — create, read, comment, review, update, mer
     const created = await call(fx.tools, 'gh_pr_create', {
       repo: REPO,
       title: 'e2e: pull request lifecycle',
-      body: 'Opened by the dsh-github end-to-end suite.',
+      body: 'Opened by the dsh-gh end-to-end suite.',
       head: branch,
       base: 'main',
     }, fx.exec)
@@ -77,7 +77,7 @@ test('e2e: issue lifecycle — create, read, comment, close', { skip: !ENABLED }
     const created = await call(fx.tools, 'gh_issue_create', {
       repo: REPO,
       title: 'e2e: issue lifecycle',
-      body: 'Opened by the dsh-github end-to-end suite.',
+      body: 'Opened by the dsh-gh end-to-end suite.',
       labels: ['e2e'],
     }, fx.exec)
     assert.equal(created.status, 'ok', JSON.stringify(created))
