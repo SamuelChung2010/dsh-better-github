@@ -23,11 +23,12 @@ plugin gives you in Codex.
 
 ## Install
 
-From the Plugins page: **Settings → Plugins → Install plugin**, and paste the repository address
-`github:contraliz/dsh-github`. Or from a shell:
+From the Plugins page: **Settings → Plugins → Install plugin**, and paste either the repository address
+`github:contraliz/dsh-github` or, for a local checkout, `link:/Users/ethan/Documents/dsh-github`. Or from a shell:
 
 ```sh
 dsh plugin --profile desktop add github:contraliz/dsh-github
+dsh plugin --profile desktop add link:/Users/ethan/Documents/dsh-github   # local checkout
 ```
 
 Restart DSH after installing. A GitHub button appears at the left of the chat composer.
