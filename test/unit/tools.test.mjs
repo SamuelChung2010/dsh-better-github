@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { AuthStore } from '../../dist/auth.js'
+import { resolveConfig } from '../../dist/config.js'
+import { createRuntime } from '../../dist/tools/shared.js'
+import { createTools, WRITE_TOOLS } from '../../dist/tools/index.js'
+import { actionAllowed, approvalReason, registerApprovalGate } from '../../dist/approval.js'
+
+const root = await mkdtemp(join(tmpdir(), 'dsh-gh-tools-'))
+process.env.DSH_HOME = root
+const config = resolveConfig({})
+const runtime = createRuntime(config, new AuthStore(undefined, config))
+const tools = createTools(runtime)
+
+test.after(async () => { await rm(root, { recursive: true, force: true }) })
+
+test('every expected tool is registered exactly once', () => {
+  assert.equal(tools.length, 20)
+  const names = tools.map((tool) => tool.name)
+  assert.equal(new Set(names).size, names.length)
+  for (const name of names) assert.match(name, /^gh_/)
+  for (const required of ['gh_account', 'gh_repo', 'gh_file', 'gh_pr', 'gh_pr_create', 'gh_pr_merge', 'gh_push_files', 'gh_git_push', 'gh_api']) {
+    assert.ok(names.includes(required), `missing ${required}`)
+  }
+})
+
+test('every tool declares parameters, an output schema, and an executor', () => {
+  for (const tool of tools) {
+    assert.equal(typeof tool.description, 'string')
+    assert.ok(tool.description.length > 20, `${tool.name} needs a real description`)
+    assert.equal(tool.parameters.type, 'object')
+    assert.ok(tool.parameters.properties !== undefined, `${tool.name} needs properties`)
+    assert.ok(tool.output.schema !== undefined)
+    assert.equal(typeof tool.output.render, 'function')
+    assert.equal(typeof tool.execute, 'function')
+  }
+})
+
+test('write tools are exactly the mutating surface', () => {
+  const expected = ['gh_pr_create', 'gh_pr_update', 'gh_pr_review', 'gh_pr_comment', 'gh_pr_merge', 'gh_issue_create', 'gh_issue_update', 'gh_push_files', 'gh_git_push', 'gh_workflow', 'gh_api']
+  assert.deepEqual([...WRITE_TOOLS].sort(), expected.sort())
+  const names = new Set(tools.map((tool) => tool.name))
+  for (const name of WRITE_TOOLS) assert.ok(names.has(name))
+})
+
+test('approval reasons name the target and the effect', () => {
+  assert.match(approvalReason('gh_pr_create', { repo: 'cli/cli', title: 'Fix' }), /create pull request "Fix" in cli\/cli/)
+  assert.match(approvalReason('gh_pr_merge', { repo: 'cli/cli', number: 7, method: 'squash' }), /merge pull request #7 in cli\/cli \(squash\)/)
+  assert.match(approvalReason('gh_push_files', { repo: 'cli/cli', branch: 'feat', files: [1, 2] }), /commit 2 file change\(s\) to feat in cli\/cli/)
+  assert.match(approvalReason('gh_git_push', { repo: 'cli/cli', branch: 'main', force: true }), /force-with-lease/)
+  assert.match(approvalReason('gh_api', { method: 'post', path: 'repos/a/b' }), /POST repos\/a\/b/)
+})
+
+test('the allowlist honours the wildcard', () => {
+  assert.equal(actionAllowed(config, 'pr.merge'), true)
+  const restricted = resolveConfig({ allowedActions: ['pr.create'] })
+  assert.equal(actionAllowed(restricted, 'pr.create'), true)
+  assert.equal(actionAllowed(restricted, 'pr.merge'), false)
+})
+
+/** Install the gate on a fake context and return its listener. */
+function captureGate(configuration) {
+  let listener
+  const ctx = { on: (event, fn) => { assert.equal(event, 'tools/pre-execute'); listener = fn; return () => {} } }
+  registerApprovalGate(ctx, configuration)
+  return listener
+}
+
+test('the gate asks for writes, delegates reads, and denies unlisted actions', async () => {
+  const listener = captureGate(config)
+  let delegated = 0
+  const next = async () => { delegated += 1; return { kind: 'allow' } }
+
+  assert.deepEqual(await listener({ name: 'gh_pr', arguments: {} }, next), { kind: 'allow' })
+  assert.equal(delegated, 1)
+
+  const asked = await listener({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
+  assert.equal(asked.kind, 'ask')
+  assert.match(asked.reason, /dsh-github: merge pull request #1/)
+
+  const readApi = await listener({ name: 'gh_api', arguments: { method: 'GET', path: 'user' } }, next)
+  assert.deepEqual(readApi, { kind: 'allow' })
+  const writeApi = await listener({ name: 'gh_api', arguments: { method: 'DELETE', path: 'repos/a/b' } }, next)
+  assert.equal(writeApi.kind, 'ask')
+
+  const restricted = captureGate(resolveConfig({ allowedActions: ['pr.create'] }))
+  const denied = await restricted({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /not in allowedActions/)
+})
