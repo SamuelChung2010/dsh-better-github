@@ -251,7 +251,7 @@ test('losing a confirmation response preserves the text and locks resubmission e
   assert.equal(get('textarea').value, 'Please inspect.')
   await input(get('textarea'), 'Please inspect this.')
   assert.equal(control('预览操作'), undefined)
-  assert.ok(control('复制草稿'))
+  assert.equal(control('复制草稿').getAttribute('aria-label'), '复制草稿')
   await click('关闭并刷新')
   await click('继续编辑')
   assert.equal(get('textarea').value, 'Please inspect this.')

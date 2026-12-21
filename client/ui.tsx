@@ -57,7 +57,7 @@ export function Copy({ text, label, compact, context }: { text: string; label: s
   if (compact) return <IconButton label={message} onClick={click}>
     {done ? <IconCheckOutlineRegular size={15} /> : <IconCopyOutlineRegular size={15} />}
   </IconButton>
-  return <Button variant="outline" size="sm" onClick={click} aria-label={context ? message + ' · ' + context : undefined}>
+  return <Button variant="outline" size="sm" onClick={click} aria-label={context ? message + ' · ' + context : message}>
     <span role="status">{message}</span>
   </Button>
 }

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
-import { cp, mkdir, readFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, readFile } from 'node:fs/promises'
 import { createHost, root } from './host.mjs'
 import { createModel, replyLink } from './model.mjs'
 
@@ -34,6 +34,12 @@ async function capture(name) {
   await page.mouse.move(5, 5)
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(320)
+  if (name !== 'failure') {
+    const controls = page.locator('[data-bgh] button, .bgh-dialog button')
+    const unnamed = await controls.and(page.getByRole('button', { name: '', exact: true }))
+      .evaluateAll(nodes => nodes.map(node => node.outerHTML.slice(0, 240)))
+    assert.deepEqual(unnamed, [], 'Unnamed buttons on ' + name + ' ' + JSON.stringify(unnamed))
+  }
   await page.screenshot({ path: resolve(output, name + '.png'), animations: 'disabled' })
   console.log('  screenshot', name)
 }
@@ -448,7 +454,8 @@ async function recovery() {
   assert.equal(await field('描述').inputValue(), body)
   assert.equal(await button('确认操作').count(), 0)
   assert.equal(await button('预览操作').count(), 0)
-  await button('复制草稿').waitFor()
+  await button('复制草稿', dialog()).waitFor()
+  await capture('recovery')
   await button('关闭并刷新').click()
   await button('放弃编辑').click()
   await text(title, panel()).waitFor()
@@ -615,12 +622,32 @@ async function lifecycle() {
   await page.close()
   await h.stop()
   await h.plugin('add', source)
+  // This is the profile created by this run. Check the documented override
+  // through the installed bundle and its actual UI, not just resolveConfig().
+  await appendFile(resolve(h.home, 'profiles/web/cordis.patch.yml'),
+    '\n- id: dsh-better-github\n  config:\n    readOnly: true\n')
   url = await h.start()
   await open()
   await launch()
   await item(128).waitFor()
+  await text('只读', panel()).waitFor()
+  assert.equal(await button('新建议题', panel()).count(), 0)
+  await item(128).click()
+  await button('交给智能体').waitFor()
+  assert.equal(await button('添加评论', panel()).count(), 0)
+  assert.equal(await button('更多操作', panel()).count(), 0)
+  const denied = await page.evaluate(async () => {
+    const res = await fetch('/api/dsh-better-github', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-better-github': '1' },
+      body: JSON.stringify({ login: 'lin', data: { op: 'preview', mutation: {
+        type: 'newIssue', repo: 'octo-lab/harbor', title: 'Blocked by read-only policy', body: '',
+      } } }),
+    })
+    return res.json()
+  })
+  assert.deepEqual(denied, { ok: false, code: 'read-only' })
   assert.equal(await writes(), 0)
-  console.log('  reinstall verified')
+  console.log('  reinstall and profile read-only policy verified')
 }
 
 try {
