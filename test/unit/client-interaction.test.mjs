@@ -369,3 +369,44 @@ test('empty open filter offers all states without claiming a repository has neve
   assert.equal(calls.at(-1).state, 'all')
   assert.match(get('main').textContent, /暂无议题/u)
 })
+
+test('jumping to the final discussion page fetches no intermediate pages and updates the handoff excerpts', async t => {
+  const { calls, get, click, host } = await mount(t, {
+    detail: { ...issue, comments: 812 },
+    notes: ({ page }) => ({
+      items: Array.from({ length: page === 41 ? 12 : 20 }, (_, i) => ({
+        id: i + 1, author: 'ren', body: 'Page ' + page + ' comment ' + (i + 1),
+      })),
+      more: page < 41,
+    }),
+  })
+  await click(get('.bgh-row'))
+  await click('跳至末页')
+  await click('交给智能体')
+  assert.deepEqual(calls.filter(x => x.op === 'notes').map(x => x.page), [1, 41])
+  assert.match(host.starts[0].prompt, /Page 41 comment 11/u)
+  assert.match(host.starts[0].prompt, /Page 41 comment 12/u)
+  assert.doesNotMatch(host.starts[0].prompt, /Page 1 |Page 41 comment 10/u)
+  await click('从头查看')
+  assert.equal(calls.at(-1).page, 1)
+})
+
+test('a new comment opens the refreshed last page instead of showing the first 20 again', async t => {
+  let total = 40
+  const { get, calls, click, input } = await mount(t, {
+    detail: () => ({ ...issue, comments: total }),
+    notes: ({ page }) => page === 3
+      ? { items: [{ id: 41, author: 'lin', body: 'My new comment' }], more: false }
+      : defaults.notes,
+    preview: ({ mutation }) => ({ ticket: 'post', mutation, login: 'lin', host: 'github.com' }),
+    confirm: () => { total++; return { number: issue.number, ignored: [] } },
+  })
+  await click(get('.bgh-row'))
+  await click('添加评论')
+  await input(get('textarea'), 'My new comment')
+  await click('预览操作')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 620)))
+  await click('确认操作')
+  assert.deepEqual(calls.filter(x => x.op === 'notes').map(x => x.page), [1, 3])
+  assert.match(get('.bgh-note').textContent, /My new comment/u)
+})

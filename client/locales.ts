@@ -86,6 +86,8 @@ const strings = {
   closePull: ['关闭拉取请求', 'Close pull request'],
   reopen: ['重新打开', 'Reopen'],
   comment: ['发表评论', 'Post comment'],
+  lastComments: ['跳至末页', 'Last page'],
+  firstComments: ['从头查看', 'Start from first page'],
   addComment: ['添加评论', 'Add comment'],
   title: ['标题', 'Title'],
   body: ['描述', 'Description'],

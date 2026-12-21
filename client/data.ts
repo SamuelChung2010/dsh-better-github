@@ -73,14 +73,14 @@ export function useRead<K extends Operation>(login: string | undefined, data: Qu
 
 /** A single page at a time, merging by stable identity to tolerate a moving search index. */
 export function usePages<K extends PageOp>(
-  login: string, query: Omit<Query<K>, 'page'> | null, revision = 0,
+  login: string, query: Omit<Query<K>, 'page'> | null, revision = 0, first = 1,
 ) {
   type Group = { key: string; page: number; data: Page<Row<K>> }
-  const key = JSON.stringify([login, query, revision])
+  const key = JSON.stringify([login, query, revision, first])
   const [previous, setPrevious] = React.useState<Group>()
   if (previous && previous.key !== key) setPrevious(undefined)
   const group = previous?.key === key ? previous : undefined
-  const page = group?.page ?? 1
+  const page = group?.page ?? first
   const next = useRead<K>(login, query ? { ...query, page } as Query<K> : null, revision)
   const entries = React.useMemo(() => {
     const rows = new Map<string | number, Row<K>>()

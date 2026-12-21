@@ -1,4 +1,7 @@
 /** JSON values shared by the profile owner and the GitHub main panel. */
+export const NOTES_PER_PAGE = 20
+export const MAX_PANEL_PAGES = 1000
+
 export type Kind = 'issue' | 'pr'
 export type State = 'open' | 'closed' | 'merged'
 export type Filter = 'all' | 'mine' | 'assigned' | 'review'

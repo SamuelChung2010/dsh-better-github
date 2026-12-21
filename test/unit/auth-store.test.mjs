@@ -35,6 +35,7 @@ test('no plugin credential files, exports or host grants on any platform includi
   for (const call of calls) {
     assert.deepEqual(call.args, ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts', '--no-refresh'])
     assert.equal(call.options.env.GH_CONFIG_DIR, join(home, 'gh'))
+    assert.equal(call.options.env.GH_HOST, undefined)
     assert.equal(call.input, '')
   }
 })
@@ -69,6 +70,7 @@ test('prefer active login, return no keychain paths, refresh tokens or unknown f
 })
 
 test('an environment login takes precedence only on its exact host', async t => {
+  process.env.GH_ENTERPRISE_TOKEN = 'enterprise-test-only'
   const host = 'github.example.org'
   const calls = mockGh(t, () => ({ stdout: JSON.stringify({ hosts: {
     [host]: [

@@ -139,6 +139,11 @@ export async function runGh(args, opts = {}) {
         throw new GhError('cancelled', 'GitHub request cancelled.');
     const env = childEnv(opts.host ?? 'github.com');
     const secrets = [env.GH_TOKEN, env.GITHUB_TOKEN, env.GH_ENTERPRISE_TOKEN, env.GITHUB_ENTERPRISE_TOKEN];
+    // KnownHosts treats GH_HOST itself as a configured login. With an empty
+    // profile, --hostname alone lets gh report "signed out" without a request.
+    // Keep GH_HOST for environment credentials, especially enterprise tokens.
+    if (args[0] === 'auth' && !secrets.some(Boolean))
+        delete env.GH_HOST;
     const max = opts.maxBytes ?? 8 * 1024 * 1024;
     return new Promise((resolve, reject) => {
         let child;

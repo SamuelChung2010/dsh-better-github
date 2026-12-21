@@ -1,3 +1,5 @@
+/** The browser selects an operation and typed fields, never a CLI flag, host or endpoint. */
+import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js';
 import { githubHost } from './config.js';
 import { GhError, ghApi, ghFailure, isRepository, redact, runGh } from './gh.js';
 import { change, check, count, detail, entry, label, login, malformed, note, repository, row, rows } from './projections.js';
@@ -12,7 +14,6 @@ const SEARCH_SIZE = 25;
 const SEARCH_LIMIT = 1000;
 const FILES_SIZE = 10;
 const FILES_LIMIT = 3000;
-const MAX_PAGES = 1000;
 function invalid() {
     throw new GhError('validation', 'Invalid GitHub query, repository, item or page.');
 }
@@ -158,7 +159,7 @@ export async function readGitHub(request, opts, cli = { api: ghApi, run: runGh }
         case 'notes': {
             const path = request.section === 'comments' ? repoPath + '/issues/' + request.number + '/comments'
                 : repoPath + '/pulls/' + request.number + (request.section === 'reviews' ? '/reviews' : '/comments');
-            return page(path, request.page, 20, note);
+            return page(path, request.page, NOTES_PER_PAGE, note);
         }
         case 'files': return page(repoPath + '/pulls/' + request.number + '/files', request.page, FILES_SIZE, change, FILES_LIMIT / FILES_SIZE);
         case 'checks': return checks(request, opts, cli);

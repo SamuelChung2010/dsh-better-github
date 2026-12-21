@@ -1,4 +1,3 @@
-/** The browser selects an operation and typed fields, never a CLI flag, host or endpoint. */
 import type { ReadRequest, ReadResults } from './contracts.js';
 import { type GhOptions, type GhResult } from './gh.js';
 type Reader = {

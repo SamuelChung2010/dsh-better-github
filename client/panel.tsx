@@ -209,6 +209,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
       notify(value)
       if (!target) open(value.number)
       else if (dialog.type === 'review') update({ section: 'reviews' })
+      else if (dialog.type === 'comment') update({ section: 'latest' })
       reload()
     }} />}
     {result && <Toast text={result.ignored.length ? t('partial') + ' · ' + result.ignored.map(t).join(', ') : t('published')}
