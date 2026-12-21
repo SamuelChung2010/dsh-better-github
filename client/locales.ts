@@ -1,6 +1,9 @@
 /** DSH supplies t and re-renders active slots on a locale change. */
 const strings = {
   panel: ['GitHub', 'GitHub'],
+  openHere: ['在 GitHub 面板中查看', 'View in GitHub panel'],
+  backSession: ['返回会话', 'Back to session'],
+  differentHost: ['链接与当前 GitHub 服务器不匹配。未请求该仓库。', 'This link uses a different GitHub host. No repository data was requested.'],
   account: ['账号', 'Account'],
   accounts: ['GitHub 账号', 'GitHub account'],
   authSource: ['登录方式', 'Signed in with'],
@@ -42,6 +45,9 @@ const strings = {
   incomplete: ['GitHub 仅返回了部分结果，请缩小搜索范围。', 'GitHub returned partial results. Narrow your search.'],
   readOnly: ['只读', 'Read-only'],
   issue: ['议题', 'Issues'],
+  oneIssue: ['议题', 'Issue'],
+  commentCount: ['条评论', 'comments'],
+  singleComment: ['条评论', 'comment'],
   pr: ['拉取请求', 'Pull requests'],
   type: ['类型', 'Type'],
   status: ['状态', 'Status'],
@@ -188,10 +194,10 @@ const strings = {
 
 export type Key = keyof typeof strings
 export type Translate = (key: Key) => string
-export const dictionaries = {
-  zh: Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, v[0]])),
-  en: Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, v[1]])),
+function localized(index: 0 | 1): Record<Key, string> {
+  return Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, v[index]])) as Record<Key, string>
 }
+export const dictionaries = { zh: localized(0), en: localized(1) }
 
 export function errorKey(code: string): Key {
   if (code === 'conflict') return 'stale'

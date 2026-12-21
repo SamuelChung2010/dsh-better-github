@@ -30,11 +30,11 @@ for (const lang of ['zh', 'en']) {
     assert.equal(objectUrl(host, issue), `https://${host}/${repo}/issues/128`)
     assert.equal(objectUrl(host, pr), `https://${host}/${repo}/pull/132`)
     const draft = makeDraft(t, host, issue, item, { description: true })
-    assert.ok(draft.startsWith(t('taskIssue') + '\n' + objectUrl(host, issue)))
+    assert.ok(draft.startsWith(t('oneIssue') + ' #128 · ' + issue.repo + '\n' + t('taskIssue') + '\n' + objectUrl(host, issue)))
     assert.ok(draft.endsWith(t('safety') + '\n> ' + item.title + '\n> ' + item.body))
     const body = 'const fn = <T extends Foo>(x: T): Promise<Array<T>> => fetch(x)\nArray<a> | Map<style>'
     const review = makeDraft(t, host, pr, { ...pull, body }, { description: true })
-    assert.ok(review.startsWith(t('taskPr') + '\n' + objectUrl(host, pr) + '\n' + t('revision') + ' ' + pull.pull.sha))
+    assert.ok(review.startsWith('PR #132 · ' + pr.repo + '\n' + t('taskPr') + '\n' + objectUrl(host, pr) + '\n' + t('revision') + ' ' + pull.pull.sha))
     assert.ok(review.endsWith('> ' + body.replace('\n', '\n> ')))
   })
 
@@ -58,17 +58,17 @@ for (const lang of ['zh', 'en']) {
     const ordinary = note('lin', 'example')
     for (const [target, detail] of [[issue, item], [pr, pull]]) {
       const comment = makeDraft(t, host, target, detail, { note: ordinary })
-      assert.ok(comment.startsWith(t('taskComment') + '\n'))
+      assert.ok(comment.split('\n').slice(1).join('\n').startsWith(t('taskComment') + '\n'))
       assert.ok(comment.endsWith('> ＠lin\n> example'))
       assert.equal(comment.includes(item.body), false)
     }
     const inline = makeDraft(t, host, pr, pull, {
       note: { ...ordinary, path: 'src/test.ts', line: 18, truncated: true },
     })
-    assert.ok(inline.startsWith(t('taskNote') + '\n'))
+    assert.ok(inline.startsWith('PR #132 · ' + pr.repo + '\n' + t('taskNote') + '\n'))
     assert.ok(inline.endsWith('> ＠lin · src/test.ts · 18\n> example…'))
     const review = makeDraft(t, host, pr, pull, { note: { ...ordinary, state: 'CHANGES_REQUESTED' } })
-    assert.ok(review.startsWith(t('taskNote') + '\n'))
+    assert.ok(review.startsWith('PR #132 · ' + pr.repo + '\n' + t('taskNote') + '\n'))
   })
 
   test(`${lang} · every untrusted line remains quoted after control and image cleanup`, () => {
@@ -94,7 +94,7 @@ test('CI handoff extracts safe run IDs from same-host and same-repository action
   const checks = [failure(base + '123'), failure(base + '124/job/320?check_suite_focus=true#step:1:2'),
     failure(base + '125/attempts/2'), { ...failure(base + '321'), bucket: 'pass', name: 'success' }]
   const draft = makeDraft(t, host, pr, pull, { checks })
-  assert.ok(draft.startsWith(t('taskCheck') + '\n'))
+  assert.ok(draft.startsWith('PR #132 · ' + pr.repo + '\n' + t('taskCheck') + '\n'))
   assert.deepEqual(draft.match(/runId=\d+/gu), ['runId=123', 'runId=124', 'runId=125'])
   assert.ok(draft.includes('CI / Linux / FAILURE'))
   assert.doesNotMatch(draft, /success|step:|check_suite|\/actions\/|\/job\//u)

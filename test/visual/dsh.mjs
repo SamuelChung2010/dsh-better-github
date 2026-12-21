@@ -6,13 +6,15 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { cp, mkdir, readFile } from 'node:fs/promises'
 import { createHost, root } from './host.mjs'
+import { createModel, replyLink } from './model.mjs'
 
 const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
 const output = resolve(root, '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
 const include = name => !selected.length || selected.includes(name)
-const h = await createHost()
+const model = include('session') || include('approvals') ? await createModel() : undefined
+const h = await createHost({ patches: model?.patches }).catch(async error => { await model?.dispose(); throw error })
 let page, errors, url
 const button = (name, node = page) => node.getByRole('button', { name, exact: typeof name === 'string' })
 const label = (name, node = page) => node.getByLabel(name, { exact: typeof name === 'string' })
@@ -68,7 +70,10 @@ async function confirm(expected, screenshot) {
   assert.equal(await writes(), before)
   assert.match(await dialog().innerText(), /@lin · github.com/u)
   assert.match(await dialog().innerText(), expected)
-  if (screenshot) await capture(screenshot)
+  if (screenshot) {
+    await commit.and(page.locator(':enabled')).waitFor()
+    await capture(screenshot)
+  }
   await commit.click()
   await dialog().waitFor({ state: 'hidden' })
   assert.equal(await writes(), before + 1)
@@ -374,6 +379,77 @@ async function states() {
   assert.equal(await writes(), 0)
 }
 
+async function session() {
+  await open()
+  await launch()
+  await item(128).click()
+  await text(/侧栏的交互已提交/u).waitFor()
+  const before = model.calls
+  await button('交给智能体').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea,[contenteditable="true"]')]
+    .some(e => (e.value || e.textContent).includes('issues/128')))
+  assert.equal(model.calls, before)
+  await capture('issue-draft')
+  // The only model reachable from this isolated profile is the local chat fixture.
+  await text('bgh-local').first().waitFor()
+  await button('发送消息').click()
+  const link = page.locator('a[href="' + replyLink + '"]').last()
+  await link.waitFor()
+  assert.equal(model.calls, before + 1)
+  const chip = button('octo-lab/harbor #128')
+  await chip.waitFor()
+  await button(/^停止/u).first().waitFor({ state: 'hidden' })
+  await capture('session')
+  const calls = (await h.fake.calls()).length
+  await chip.focus()
+  await page.keyboard.press('Enter')
+  await detail().getByRole('heading', { name: issueTitle }).waitFor()
+  await text(/侧栏的交互已提交/u).waitFor()
+  assert.ok(!(await h.fake.calls()).slice(calls).some(c => c.target.includes('search/issues')))
+  await button('返回会话').click()
+  await link.click({ button: 'right' })
+  await text('在 GitHub 面板中查看').waitFor()
+  await capture('url-menu')
+  await text('在 GitHub 面板中查看').click()
+  await detail().getByRole('heading', { name: prTitle }).waitFor()
+  await button('返回会话').click()
+  await chip.waitFor()
+  assert.equal(model.calls, before + 1)
+  assert.equal(await writes(), 0)
+}
+
+async function approvals() {
+  for (const approved of [false, true]) {
+    await open()
+    await launch()
+    await item(128).click()
+    await text(/侧栏的交互已提交/u).waitFor()
+    await button('交给智能体').click()
+    await text('bgh-local').first().waitFor()
+    await page.waitForFunction(() => [...document.querySelectorAll('textarea,[contenteditable="true"]')]
+      .some(e => (e.value || e.textContent).includes('issues/128')))
+    // Force one tool-call response from the synthetic loopback model.
+    model.requestIssue()
+    await button('发送消息').click()
+    await button('允许一次').waitFor()
+    assert.equal(await writes(), 0)
+    const body = await page.locator('body').innerText()
+    assert.match(body, /补充输入法组合键测试/u)
+    assert.match(body, /octo-lab\/harbor/u)
+    if (approved) await capture('agent-approval')
+    await button(approved ? '允许一次' : '拒绝').click()
+    await button('允许一次').waitFor({ state: 'hidden' })
+    await button(/^停止/u).first().waitFor({ state: 'hidden' })
+    if (approved) {
+      await page.locator('a[href="' + replyLink + '"]').last().waitFor()
+      const data = await h.fake.read()
+      assert.ok(data.projects['octo-lab/harbor'].items.some(x => x.title === '补充输入法组合键测试'))
+    }
+    assert.equal(await writes(), Number(approved))
+    assert.deepEqual(errors, [])
+  }
+}
+
 async function lifecycle() {
   await open()
   await launch()
@@ -441,6 +517,8 @@ try {
   await verify('writes', editAndPublish)
   await verify('appearance', appearance)
   await verify('states', states)
+  await verify('session', session)
+  await verify('approvals', approvals)
   await verify('lifecycle', lifecycle)
 } catch (error) {
   console.error('FAILED', safe(error.stack || error))
@@ -452,5 +530,5 @@ try {
   console.error('logs', h.logs.slice(-4).map(safe), errors?.map(safe))
   process.exitCode = 1
 } finally {
-  await h.dispose()
+  try { await h.dispose() } finally { await model?.dispose() }
 }

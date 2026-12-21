@@ -8,6 +8,7 @@ import { Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link
 import { useDebounce, usePages, useRead } from './data'
 import { Account, Connect, RepositoryPicker } from './connection'
 import { DetailPage } from './detail'
+import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
 
 type Selector<T> = <R>(select: (snapshot: T) => R) => R
@@ -18,6 +19,10 @@ interface PanelProps {
   useSessions: Selector<{ byId: Record<string, { id: string; retainedBy: { mainView?: number } }> }>
   useWorkspaces: Selector<{ phase: string; items: { workspaceId: string; sessionIds: string[] }[] }>
   restore(): Navigation | undefined
+  jump(): Jump | undefined
+  entered(jump: Jump | undefined): void
+  seenHost(value: string): void
+  returnToSession(): void
   remember(state: Navigation): void
   start(workspaceId: string, prompt: string): void
 }
@@ -47,16 +52,25 @@ function initial(status: Status, workspaceId?: string): Navigation {
 export function Panel(props: PanelProps) {
   const { t } = props
   const locale = props.useLocale(s => s.active)
+  const [jump] = React.useState(props.jump)
+  React.useLayoutEffect(() => props.entered(jump), [jump])
   const sessionId = props.useSessions(s => Object.values(s.byId).find(x => x.retainedBy.mainView)?.id)
   const workspaceId = props.useWorkspaces(s => s.items.find(w => !!sessionId && w.sessionIds.includes(sessionId))?.workspaceId
     ?? (s.items.length === 1 ? s.items[0]?.workspaceId : undefined))
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   const status = access.value
+  React.useEffect(() => { if (status) props.seenHost(status.host) }, [status?.host])
+  const incoming = jump && jump.sessionId === sessionId ? jump : undefined
+  const mismatch = incoming && status && incoming.host !== status.host
   return <Language.Provider value={t}>
     <main className="bgh-panel" aria-label={t('panel')} data-bgh="">
-      {status?.login ? <Browser key={JSON.stringify([workspaceId, status.login, status.host])}
-        {...props} status={status} workspaceId={workspaceId} locale={locale} refresh={refresh} />
+      {mismatch ? <div className="bgh-page">
+        <header className="bgh-heading"><Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />}
+          onClick={props.returnToSession}>{t('backSession')}</Button></header>
+        <Notice error="differentHost" />
+      </div> : status?.login ? <Browser key={JSON.stringify([workspaceId, status.login, status.host])}
+        {...props} incoming={incoming} status={status} workspaceId={workspaceId} locale={locale} refresh={refresh} />
         : <div className="bgh-page"><div className="bgh-heading"><h1>{t('panel')}</h1></div>
           {access.error ? <><Notice error={access.error} retry={refresh} />
             {access.error === 'gh-missing' && <Link href="https://cli.github.com/">{t('install')}</Link>}</>
@@ -67,14 +81,16 @@ export function Panel(props: PanelProps) {
 }
 
 interface BrowserProps extends PanelProps {
+  incoming?: Jump
   status: Status
   workspaceId?: string
   locale: string
   refresh(): void
 }
 
-function Browser({ t, status, locale, start, workspaceId, restore, remember, refresh }: BrowserProps) {
+function Browser({ t, status, locale, start, workspaceId, restore, remember, refresh, incoming, returnToSession }: BrowserProps) {
   const [nav, setNav] = React.useState<Navigation>(() => {
+    if (incoming) return { ...initial(status, workspaceId), ...incoming.target }
     const saved = restore()
     return saved && saved.login === status.login && saved.workspaceId === workspaceId ? saved : initial(status, workspaceId)
   })
@@ -86,8 +102,9 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const list = React.useRef<HTMLDivElement>(null)
   const top = React.useRef(0)
   const update = (patch: Partial<Navigation>) => setNav(prev => ({ ...prev, ...patch }))
-  React.useLayoutEffect(() => remember(nav), [nav, remember])
+  React.useLayoutEffect(() => { if (!incoming) remember(nav) }, [nav, incoming, remember])
   const goBack = () => {
+    if (incoming) { returnToSession(); return }
     update({ number: undefined })
     requestAnimationFrame(() => {
       if (list.current) list.current.scrollTop = top.current
@@ -111,7 +128,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const close = () => show(undefined)
   const target: Target | undefined = number ? { repo, kind, number } : undefined
   return <>
-    <div className="bgh-pane" hidden={!!number} ref={list}>
+    {!incoming && <div className="bgh-pane" hidden={!!number} ref={list}>
       <div className="bgh-page">
         <header className="bgh-heading">
           <div className="bgh-name"><h1>{t('panel')}</h1>
@@ -135,13 +152,13 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
             <Button size="sm" variant="outline" onClick={() => show('repo')}>{t('chooseRepo')}</Button>
           </div>}
       </div>
-    </div>
+    </div>}
     {target && <div className="bgh-pane" key={target.number}>
       <div className="bgh-page">
         <header className="bgh-heading">
           <div className="bgh-name">
             <Button size="sm" className="bgh-back" icon={<IconChevronLeftOutlineRegular size={14} />}
-              onClick={goBack}>{t(kind)}</Button>
+              onClick={goBack}>{t(incoming ? 'backSession' : kind)}</Button>
             <span className="bgh-crumb">{repo} #{number}</span>
           </div>
           <Button size="sm" variant="outline" aria-label={t('refresh')} icon={<IconRefreshOutlineRegular size={14} />} onClick={reload}>{t('refresh')}</Button>
@@ -218,7 +235,7 @@ function Catalog({ nav, ctx, update, open }: {
           <span className="bgh-row-text">
             <strong dir="auto">{item.title}</strong>
             <span>{['#' + item.number, item.author && '@' + item.author, item.draft ? t('draft') : t(item.state),
-              item.comments ? t('comments') + ' ' + item.comments : ''].filter(Boolean).join(' · ')}</span>
+              item.comments ? item.comments + ' ' + t(item.comments === 1 ? 'singleComment' : 'commentCount') : ''].filter(Boolean).join(' · ')}</span>
           </span>
           <span className="bgh-tags">{item.labels.slice(0, 2).map(tag => <Tag key={tag} tone="neutral"><bdi>{tag}</bdi></Tag>)}</span>
           <time dateTime={item.updatedAt}>{timeText(item.updatedAt, ctx.locale)}</time>

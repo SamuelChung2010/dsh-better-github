@@ -47,7 +47,7 @@ async function mount(t, responses = {}, configure) {
       const out = typeof run === 'function' ? await run(data, options.signal) : run
       return { json: async () => out?.ok === false ? out : { ok: true, value: out } }
     } catch (error) { failures.push(error); throw error }
-  } })
+  } }, true)
   host.activate()
   configure?.(host)
   const { createRoot } = await import('react-dom/client')
@@ -169,4 +169,25 @@ test('an asynchronous default branch does not discard a title typed first', asyn
   assert.equal(get('input[aria-label="标题"]').value, 'Work in progress')
   await input(get('input[aria-label="目标分支"]'), '')
   assert.equal(get('input[aria-label="目标分支"]').value, '')
+})
+
+test('jumping from a session skips the list and returns to that session', async t => {
+  const { calls, host, click } = await mount(t, {}, h => {
+    h.panel(null)
+    const [link] = h.references.get('menu').resolve({ sessionId: 'b', url: 'https://github.com/octo-lab/harbor/issues/128' })
+    link.run()
+  })
+  assert.deepEqual(calls.map(x => x.op), ['status', 'detail', 'notes'])
+  assert.equal(calls[1].number, 128)
+  await click('返回会话')
+  assert.equal(host.selections.at(-1), null)
+})
+
+test('a handoff from an unrelated enterprise host cannot read a same-named repository', async t => {
+  const { calls, get } = await mount(t, {}, h => {
+    const { entry } = h.slots.get('conversation.user.text.node')
+    entry.inject().open({ sessionId: 'b', host: 'elsewhere.example.test', target: { kind: 'pr', number: 132, repo } })
+  })
+  assert.deepEqual(calls.map(x => x.op), ['status'])
+  assert.match(get('[role=alert]').textContent, /服务器不匹配/u)
 })

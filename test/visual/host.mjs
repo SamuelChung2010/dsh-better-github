@@ -25,10 +25,11 @@ async function executable() {
   return [command, '--expose-internals', cli]
 }
 
-export async function createHost() {
+export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
+  if (!/^[a-z]+-$/u.test(prefix)) throw new Error('Invalid temporary directory prefix.')
   const scratch = join(root, '.dsh-test')
   await mkdir(scratch, { recursive: true })
-  const base = await mkdtemp(join(scratch, 'visual-'))
+  const base = await mkdtemp(join(scratch, prefix))
   const fake = await createFakeGh(base)
   const [cmd, ...args] = await executable()
   const home = join(base, 'home')
@@ -36,7 +37,9 @@ export async function createHost() {
   const cwd = join(docs, 'deepseek-harness', 'default-workspace')
   await mkdir(cwd, { recursive: true })
   const env = fake.env(Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/TOKEN|KEY|SECRET|PASSWORD|^DSH_|^GIT_|^ELECTRON_|^NODE_OPTIONS|^NPM_CONFIG_/iu.test(name))))
+    !/TOKEN|KEY|SECRET|PASSWORD|^DSH_|^GIT_|^ELECTRON_|^NODE_OPTIONS|^NPM_CONFIG_|_PROXY$/iu.test(name))))
+  env.NO_PROXY = '127.0.0.1,localhost'
+  if (patches.length) env.BGH_VISUAL_MODEL_KEY = 'local-fixture'
   env.DSH_HOME = home
   env.DO_NOT_TRACK = '1'
   env.PNPM_HOME = join(base, 'pnpm')
@@ -53,6 +56,7 @@ export async function createHost() {
   const patch = join(base, 'visual.yml')
   await writeFile(patch, JSON.stringify([
     { id: 'workspace-controller', config: { documentsDirectory: docs } },
+    ...patches,
   ]))
   const cli = (...params) => execute(cmd, [...args, ...params], opts)
   const plugin = (...params) => cli('plugin', '--profile', 'web', ...params)
@@ -119,6 +123,7 @@ export async function createHost() {
   }
   return {
     base, home, cwd, fake, cli, plugin, logs, start, stop, open,
+    desktop: args.includes('--expose-internals') ? { cmd, env, docs } : undefined,
     async dispose() { try { await browser?.close() } finally { await stop() } },
   }
 }

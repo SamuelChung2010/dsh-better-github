@@ -3,11 +3,12 @@ import * as React from 'react'
 import { IconBranchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { dictionaries, type Translate } from './locales'
 import { Panel, type Navigation } from './panel'
+import { installReferences, type Jump, type ReferenceContext } from './references'
 
 const id = 'dsh-better-github'
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
 
-interface Context {
+interface Context extends ReferenceContext {
   slots: {
     register<P>(spec: {
       name: string; id?: string; key?: string; locale: string; order?: number
@@ -29,12 +30,22 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register(id, dictionaries), id + ': translations')
   const t = ctx.locale.bind(id)
   let navigation: Navigation | undefined
+  let incoming: Jump | undefined
+  let host = 'github.com'
+  installReferences(ctx, t, jump => {
+    incoming = jump
+    ctx.layout.selectPanel(id)
+  }, () => ctx.layout.panelInfo.getSnapshot().activePanelId === id ? '' : host)
   ctx.slots.inject('main', () => {
     const release = ctx.slots.register({
       name: 'main', key: id, locale: id,
       inject: () => ({
         hooks: { locale: ctx.locale },
         restore: () => navigation,
+        jump: () => incoming,
+        entered: (value: Jump | undefined) => { if (value === incoming) incoming = undefined },
+        seenHost: (value: string) => { host = value },
+        returnToSession: () => ctx.layout.selectPanel(null),
         remember: (value: Navigation) => { navigation = value },
         start: (workspaceId: string, prompt: string) => {
           ctx.uiWorkspace.startSession(workspaceId, { prompt, whenDraftExists: 'append' })
@@ -44,6 +55,7 @@ export function apply(ctx: Context) {
     return () => {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId === id) ctx.layout.selectPanel(null)
       navigation = undefined
+      incoming = undefined
       release()
     }
   })

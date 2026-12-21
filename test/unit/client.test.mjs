@@ -52,3 +52,54 @@ test('hot disposal drops transient navigation and never closes another active pa
   host.dispose()
   assert.deepEqual(host.selections, [null])
 })
+
+test('user links are pure, scoped, do not replace quoted material, and survive localization', () => {
+  const host = loadClient({}, true)
+  host.activate()
+  const { match } = host.references.get('text')
+  const url = 'https://github.com/octo-lab/harbor/issues/128'
+  assert.equal(match(url, 0).data.target.number, 128)
+  assert.equal(match(url, 2), undefined)
+  for (const bad of [
+    '> ' + url, 'About ' + url, '```\n' + url + '\n```', url + '?token=hidden',
+    url + '#issuecomment-4', url + '/', url.replace('issues', 'issues/../issues'),
+    url.replace('128', '2147483648'), url.replace('128', '0128'),
+    url.replace('octo-lab', 'ghp_abcdefgh'), url.replace('harbor', '..'),
+    url.replace('github.com', 'github.com.evil.test'), url.replace('https:', 'javascript:'),
+  ]) assert.equal(match(bad, 0), undefined)
+  const pr = 'https://github.com/octo-lab/harbor/pull/132'
+  const text = ['🌿 existing draft', host.dictionary.zh.taskIssue, url, '> ' + url, host.dictionary.en.taskPr, pr].join('\n')
+  const issue = match(text, 0)
+  const pull = match(text, issue.end)
+  assert.equal(text.slice(issue.start, issue.end), url)
+  assert.equal(text.slice(pull.start, pull.end), pr)
+  assert.equal(pull.data.target.kind, 'pr')
+  assert.equal(match(text, pull.end), undefined)
+  assert.equal(host.selections.length, 0)
+  host.dispose()
+  assert.equal(host.references.size, 0)
+  assert.equal(host.slots.size, 0)
+})
+
+test('native assistant URL menus scope links to the host and active session', () => {
+  const host = loadClient({}, true)
+  host.activate()
+  host.panel(null)
+  const { resolve, target } = host.references.get('menu')
+  assert.equal(target, 'url')
+  const url = 'https://github.com/octo-lab/harbor/pull/131'
+  const sessionId = 'b'
+  assert.equal(resolve({ url }).length, 0)
+  assert.equal(resolve({ sessionId, url: url.replace('github.com', 'example.test') }).length, 0)
+  const [action] = resolve({ sessionId, url })
+  assert.equal(action.label, '在 GitHub 面板中查看')
+  action.run()
+  const props = host.slots.get('main').entry.inject()
+  assert.deepEqual(host.selections, [pluginId])
+  assert.equal(props.jump().target.number, 131)
+  assert.equal(props.jump().sessionId, 'b')
+  props.entered(props.jump())
+  assert.equal(props.jump(), undefined)
+  assert.equal(resolve({ sessionId, url }).length, 0)
+  host.dispose()
+})

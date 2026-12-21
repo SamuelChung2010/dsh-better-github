@@ -62,6 +62,8 @@ export function makeDraft(t: Translate, host: string, target: Target, item: Deta
     : 'note' in source ? (target.kind === 'pr' && (source.note.path || source.note.state) ? 'taskNote' : 'taskComment')
     : target.kind === 'pr' ? 'taskPr' : 'taskIssue'
   const lines = [
+    // DSH uses the first line as a provisional title. Keep parallel tasks distinct.
+    (target.kind === 'pr' ? 'PR' : t('oneIssue')) + ' #' + target.number + ' · ' + target.repo,
     t(task), objectUrl(host, target),
     ...(item.pull ? [t('revision') + ' ' + item.pull.sha] : []),
     '', t('safety'), quote(item.title, 240),

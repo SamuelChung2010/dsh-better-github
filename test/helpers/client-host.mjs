@@ -10,6 +10,8 @@ const primitives = {
   Button: ({ icon, variant, size, children, ...rest }) => h('button', rest, icon, children),
   Input: ({ icon, ...rest }) => h('input', rest),
   Tooltip: ({ children }) => children,
+  ReferenceChip: ({ label, title, onActivate }) => h('button', { title, onClick: onActivate }, label),
+  UserTextRun: ({ text }) => text,
   Tag: ({ children }) => h('span', {}, children),
   Toast: ({ text }) => h('output', {}, text),
   Checkbox: ({ label, checked, onChange, disabled }) => h('label', {}, label,
@@ -28,7 +30,7 @@ const icons = new Proxy(primitives, {
 })
 
 export const pluginId = 'dsh-better-github'
-export function loadClient(env = {}) {
+export function loadClient(env = {}, enableMessages = false) {
   let bundle
   const js = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
   const context = {
@@ -43,8 +45,19 @@ export function loadClient(env = {}) {
   })
   const slots = new Map(), starts = [], selections = [], effects = []
   let language = 'zh', dictionary, active = pluginId
+  const references = new Map()
+  function register(kind) {
+    return value => {
+      assert.equal(references.has(kind), false)
+      references.set(kind, value)
+      return () => { references.delete(kind) }
+    }
+  }
   const ctx = {
     effect(create) { effects.push(create()) },
+    inject(_services, fn) { if (enableMessages) fn(ctx) },
+    uiConversation: { userText: { register: register('text') } },
+    contextMenus: { register: register('menu') },
     slots: {
       register(entry, component) {
         assert.ok(!slots.has(entry.name))
@@ -88,7 +101,7 @@ export function loadClient(env = {}) {
     })
   }
   return {
-    bundle, mod, slots, starts, selections, activate, dispose, render,
+    bundle, mod, slots, starts, selections, references, activate, dispose, render,
     get dictionary() { return dictionary },
     locale(next) { language = next },
     panel(id) { active = id },

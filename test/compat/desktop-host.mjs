@@ -1,0 +1,96 @@
+/**
+ * Smoke the installed Windows Desktop Host, without launching the single-instance
+ * Electron shell, touching the real profile or connecting to a real GitHub account.
+ * Parent and child own a fresh private IPC channel for this test only.
+ */
+import assert from 'node:assert/strict'
+import { spawn, execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { writeFile, readFile } from 'node:fs/promises'
+import { join, resolve, dirname } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { createHost, root } from '../visual/host.mjs'
+
+const h = await createHost({ prefix: 'desktop-' })
+assert.ok(h.desktop, 'Run this test with the Windows desktop CLI on PATH.')
+const { cmd, env, docs } = h.desktop
+const runtime = join(dirname(cmd), 'resources/app.asar/dsh')
+const ai = join(runtime, 'node_modules/@deepseek-ai')
+const profile = join(h.home, 'profiles/desktop')
+const artifact = process.env.BGH_ARCHIVE
+const source = artifact ? 'file:' + resolve(artifact) : 'link:' + resolve(root)
+const init = join(h.base, 'init.mjs')
+const credential = randomBytes(32).toString('base64url')
+const lifecycle = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host']
+const plugin = (...params) => h.cli('plugin', '--profile', 'desktop', ...params)
+let host
+try {
+  // DesktopProjectManager.createPluginProfile delegates fresh-profile setup to the shipped initProfile.
+  await writeFile(init, `import {initProfile} from ${JSON.stringify(pathToFileURL(join(ai, 'dsh-app-boot/lib/index.js')).href)}
+initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
+  await promisify(execFile)(cmd, ['--expose-internals', init], { env, cwd: h.cwd, windowsHide: true, timeout: 30000 })
+  await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([
+    { id: 'workspace-controller', config: { documentsDirectory: docs } },
+    { id: 'remote-config', disabled: true },
+    { id: 'dsh-better-github', config: { workspaceDir: h.cwd } },
+  ]))
+  await plugin('add', source)
+  const manifest = async () => JSON.parse(await readFile(join(profile, 'package.json'), 'utf8'))
+  assert.ok((await manifest()).dsh.profile.bundles.includes('dsh-better-github'))
+  host = spawn(cmd, ['--expose-internals', join(ai, 'dsh-desktop-host/lib/index.js'), runtime, profile, ''],
+    { env, cwd: profile, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true })
+  const address = await new Promise((ok, no) => {
+    const timeout = setTimeout(() => no(new Error('Timed out waiting for the desktop host.')), 45000)
+    const done = fn => value => { clearTimeout(timeout); fn(value) }
+    const fail = done(no)
+    host.stderr.resume() // do not persist private IPC, server URLs or host log output
+    host.once('error', fail)
+    host.once('exit', code => fail(new Error('Desktop Host exited ' + code)))
+    host.on('message', message => {
+      if (message.type === 'starting') host.send({ type: 'desktop-auth', secret: credential })
+      if (message.type === 'fatal') fail(new Error('Desktop Host startup failed: ' +
+        message.message.replaceAll(credential, '[hidden]').replace(/\?token=\S+/gu, '').slice(0, 380)))
+      if (message.type === 'ready') done(ok)(message.url)
+    })
+  })
+  assert.match(address, /^http:\/\/127\.0\.0\.1:\d+\/$/u)
+  // Use the same owner-only, same-origin transport the shell forwards to this private instance.
+  const request = async (data, authorized = true) => {
+    const res = await fetch(new URL('api/dsh-better-github', address), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { 'content-type': 'application/json', 'x-dsh-better-github': '1',
+        ...(authorized ? { cookie: 'dsh-desktop-session=' + credential } : {}) },
+      body: JSON.stringify({ data, login: 'lin' }),
+    })
+    if (!authorized) return res.status
+    const json = await res.json()
+    assert.equal(json.ok, true, 'Desktop operation failed: ' + json.code)
+    return json.value
+  }
+  assert.ok([401, 403, 404].includes(await request({ op: 'status' }, false)))
+  const status = await request({ op: 'status' })
+  assert.equal(status.login, 'lin')
+  assert.equal(status.workspace.repo, 'octo-lab/harbor')
+  const target = { kind: 'issue', repo: status.workspace.repo, number: 128 }
+  assert.equal((await request({ op: 'detail', ...target })).number, 128)
+  const preview = await request({ op: 'preview', mutation: { type: 'comment', ...target, body: 'Local desktop fixture.' } })
+  assert.equal((await h.fake.calls()).filter(c => c.writing).length, 0)
+  assert.equal((await request({ op: 'confirm', ticket: preview.ticket })).number, 128)
+  assert.equal((await h.fake.calls()).filter(c => c.writing).length, 1)
+  console.log('Desktop Host passed. Anonymous request rejected, workspace resolved and one fake write confirmed.')
+  const exited = once(host, 'exit', { signal: AbortSignal.timeout(20000) })
+  host.send({ type: 'shutdown' })
+  assert.equal((await exited)[0], 0)
+  await plugin('remove', 'dsh-better-github')
+  assert.equal((await manifest()).dsh.profile.bundles.includes('dsh-better-github'), false)
+  console.log('Desktop profile removal passed.')
+} finally {
+  if (host && host.exitCode === null && host.signalCode === null) {
+    const finished = once(host, 'exit')
+    host.kill()
+    await finished
+  }
+  await h.dispose()
+}

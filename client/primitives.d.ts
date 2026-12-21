@@ -25,6 +25,8 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const IconSlidersTwoOutlineRegular: Icon
   export const IconUserOutlineRegular: Icon
   export const IconWarningOutlineRegular: Icon
+  export const ReferenceChip: ComponentType<{ appearance: 'file'; title: string; label: string; onActivate?(): void }>
+  export const UserTextRun: ComponentType<{ text: string }>
   export const Tag: ComponentType<{ tone?: 'neutral' | 'outline' | 'quiet'; children?: ReactNode }>
   export const IconTerminalOutlineRegular: Icon
   export const IconContextInjectionOutlineRegular: Icon
