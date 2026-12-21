@@ -403,3 +403,6 @@
   .bgh-dialog[role='dialog'] { gap: 12px; }
 }
 @media (pointer: coarse) { .bgh-textarea { font-size: 16px; line-height: 24px; } }
+
+.bgh-check .bgh-link { align-items: center; min-width: 0; max-width: 55%; gap: 4px; overflow-wrap: anywhere; }
+.bgh-check .bgh-link svg { flex: none; }

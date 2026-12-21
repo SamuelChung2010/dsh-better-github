@@ -67,7 +67,21 @@ test('user links are pure, scoped, do not replace quoted material, and survive l
     url.replace('octo-lab', 'ghp_abcdefgh'), url.replace('harbor', '..'),
     url.replace('github.com', 'github.com.evil.test'), url.replace('https:', 'javascript:'),
   ]) assert.equal(match(bad, 0), undefined)
+  for (const title of ['议题', 'Issue']) {
+    const header = title + ' #128 · octo-lab/harbor'
+    const edited = header + '\n' + url + '\nPlease verify with the keyboard only.'
+    const found = match(edited, 0)
+    assert.equal(found.data.target.number, 128)
+    assert.equal(edited.slice(found.start, found.end), header + '\n' + url)
+    assert.equal(match(edited, 1), undefined)
+    assert.equal(match(edited.replaceAll('\n', '\r\n'), 0).start, 0)
+    assert.equal(match(edited.replace('#128', '#129'), 0), undefined)
+    assert.equal(match(edited.replace('harbor', 'keel'), 0), undefined)
+    assert.equal(match(edited.replace(title, 'PR'), 0), undefined)
+    assert.equal(match('> ' + edited, 0), undefined)
+  }
   const pr = 'https://github.com/octo-lab/harbor/pull/132'
+  assert.equal(match('PR #132 · octo-lab/harbor\n' + pr + '\n请只回复评审意见。', 0).data.target.number, 132)
   const text = ['🌿 existing draft', host.dictionary.zh.taskIssue, url, '> ' + url, host.dictionary.en.taskPr, pr].join('\n')
   const issue = match(text, 0)
   const pull = match(text, issue.end)

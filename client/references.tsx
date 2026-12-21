@@ -31,8 +31,18 @@ const rule = {
       const data = destination(next[0])
       if (!data) continue
       // Leave fenced examples, quoted discussion and ordinary prose unchanged.
-      const before = text.slice(Math.max(0, start - 256), start).trimEnd().split('\n').pop()
+      const newline = text[start - 2] === '\r' ? 2 : 1
+      const before = start ? text.slice(Math.max(0, start - 256), start - newline).split('\n').pop() : undefined
       const single = start === 0 && end === text.length && data.host === 'github.com'
+      // Keep navigation independent of the editable task sentence. Retain the
+      // old translated introduction as a fallback for previously sent drafts.
+      const { kind, number, repo } = data.target
+      const titles = kind === 'pr' ? ['PR'] : [dictionaries.zh.oneIssue, dictionaries.en.oneIssue]
+      const header = titles.some(title => before === title + ' #' + number + ' · ' + repo)
+      if (header && before) {
+        const first = start - before.length - newline
+        if (first >= from) return { id, start: first, end, data }
+      }
       if (single || (before && introductions.has(before))) return { id, start, end, data }
     }
   },
@@ -51,7 +61,9 @@ function Reference({ node, raw, sessionId, interactive, open }: ReferenceProps) 
   if (!interactive) return <UserTextRun text={raw} />
   const { host, target } = node.data
   const prefix = host === 'github.com' ? '' : host + '/'
-  return <ReferenceChip appearance="file" title={raw} label={prefix + target.repo + ' #' + target.number}
+  const [heading, link] = raw.split(/\r?\n/u)
+  const label = link && heading ? heading : prefix + target.repo + ' #' + target.number
+  return <ReferenceChip appearance="file" title={link ?? raw} label={label}
     onActivate={() => open({ sessionId, host, target })} />
 }
 

@@ -44,7 +44,7 @@ export function IconButton({ label, onClick, children, disabled }: {
   </Tooltip>
 }
 
-export function Copy({ text, label, compact }: { text: string; label: string; compact?: boolean }) {
+export function Copy({ text, label, compact, context }: { text: string; label: string; compact?: boolean; context?: string }) {
   const t = useT()
   const [done, setDone] = React.useState<boolean>()
   React.useEffect(() => {
@@ -57,21 +57,23 @@ export function Copy({ text, label, compact }: { text: string; label: string; co
   if (compact) return <IconButton label={message} onClick={click}>
     {done ? <IconCheckOutlineRegular size={15} /> : <IconCopyOutlineRegular size={15} />}
   </IconButton>
-  return <Button variant="outline" size="sm" onClick={click}>{message}</Button>
+  return <Button variant="outline" size="sm" onClick={click} aria-label={context ? message + ' · ' + context : undefined}>
+    <span role="status">{message}</span>
+  </Button>
 }
 
-export function Search({ value, label, change, submit, focus = false }: {
-  value: string; label: string; change(value: string): void; submit?(): void; focus?: boolean
+export function Search({ value, label, change, submit, cancel, focus = false }: {
+  value: string; label: string; change(value: string): void; submit?(): void; cancel?(): void; focus?: boolean
 }) {
   const t = useT()
   const input = React.useRef<HTMLInputElement>(null)
   return <div className="bgh-search">
     <Input type="search" ref={input} icon={<IconSearchOutlineRegular size={14} />} aria-label={label}
-      placeholder={label} value={value} maxLength={200} data-modal-autofocus={focus || undefined}
+      placeholder={label} value={value} onBlur={cancel} maxLength={200} data-modal-autofocus={focus || undefined}
       onChange={event => change(event.currentTarget.value)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return
-        if (event.key === 'Enter' && submit) { event.preventDefault(); submit() }
+        if (event.key === 'Enter' && submit) { event.preventDefault(); if (!event.repeat) submit() }
         if (event.key === 'Escape' && value) { event.stopPropagation(); event.preventDefault(); change('') }
       }} />
     {value && <IconButton label={t('clear')} onClick={() => { change(''); input.current?.focus() }}>

@@ -17,7 +17,7 @@ for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown 
 const include = name => !selected.length || selected.includes(name)
 const model = include('session') || include('approvals') ? await createModel() : undefined
 const h = await createHost({ patches: model?.patches }).catch(async error => { await model?.dispose(); throw error })
-let page, errors, url
+let page, errors, url, source
 const button = (name, node = page) => node.getByRole('button', { name, exact: typeof name === 'string' })
 const label = (name, node = page) => node.getByLabel(name, { exact: typeof name === 'string' })
 const text = (name, node = page) => node.getByText(name, { exact: typeof name === 'string' })
@@ -119,13 +119,17 @@ async function browse() {
   await capture('issues')
   await button(/GitHub 账号 · lin/u).click()
   await text('切换账号', dialog()).waitFor()
+  await button('复制命令 · 切换账号 · @mira', dialog()).waitFor()
+  await button('复制命令 · 退出登录 · @lin', dialog()).waitFor()
   await capture('account')
   await page.keyboard.press('Escape')
   await button(/切换仓库 · octo-lab\/harbor/u).click()
   await text('octo-lab/keel').waitFor()
   await capture('repositories')
   await field(/搜索仓库/u).fill('octo-lab/keel')
-  await page.locator('.bgh-repos button:enabled').filter({ hasText: 'octo-lab/keel' }).click()
+  await field(/搜索仓库/u).press('Enter')
+  await text('暂无开放中的议题').waitFor()
+  await button('查看全部').click()
   await text('暂无议题').waitFor()
   await button(/切换仓库 · octo-lab\/keel/u).click()
   await text('当前工作区').click()
@@ -147,6 +151,9 @@ async function browse() {
   await search.press('Escape')
   await item(127).waitFor()
   await search.fill('focus')
+  await search.press('Enter')
+  await detail().getByRole('heading', { name: /Restore keyboard focus/u }).waitFor()
+  await button('议题').click()
   await item(128).waitFor({ state: 'hidden' })
   await item(127).waitFor()
   await search.press('Escape')
@@ -349,7 +356,7 @@ async function states() {
   await button('重试', panel()).click()
   await text(/没有访问权限/u).waitFor()
   await refresh('empty')
-  await text('暂无议题').waitFor()
+  await text('暂无开放中的议题').waitFor()
   await capture('empty')
   await refresh('switched')
   await button(/GitHub 账号 · mira/u).waitFor()
@@ -380,6 +387,9 @@ async function states() {
   await button('加载更多', panel()).click()
   await patches.nth(19).waitFor()
   assert.equal(await patches.locator('pre').count(), 1)
+  await button('检查', panel()).click()
+  await panel().getByRole('link', { name: /ci\.example\.invalid/u }).waitFor()
+  await text('ci.example.invalid', panel()).waitFor()
   await fits()
   assert.equal(await writes(), 0)
 }
@@ -455,7 +465,7 @@ async function session() {
   const link = page.locator('a[href="' + replyLink + '"]').last()
   await link.waitFor()
   assert.equal(model.calls, before + 1)
-  const chip = button('octo-lab/harbor #128')
+  const chip = button('议题 #128 · octo-lab/harbor')
   await chip.waitFor()
   await button(/^停止/u).first().waitFor({ state: 'hidden' })
   await capture('session')
@@ -594,6 +604,16 @@ async function lifecycle() {
   })
   assert.ok([404, 405].includes(status), 'removed route ' + status)
   assert.equal(await writes(), 0)
+  console.log('  remove verified, route status', status)
+  await page.close()
+  await h.stop()
+  await h.plugin('add', source)
+  url = await h.start()
+  await open()
+  await launch()
+  await item(128).waitFor()
+  assert.equal(await writes(), 0)
+  console.log('  reinstall verified')
 }
 
 try {
@@ -607,7 +627,7 @@ try {
       await cp(resolve(root, file), resolve(snapshot, file), { recursive: true })
     }
   }
-  const source = process.env.BGH_ARCHIVE ? 'file:' + resolve(process.env.BGH_ARCHIVE) : 'link:' + snapshot
+  source = process.env.BGH_ARCHIVE ? 'file:' + resolve(process.env.BGH_ARCHIVE).replaceAll('\\', '/') : 'link:' + snapshot
   await h.plugin('add', source)
   url = await h.start()
   for (const [name, run] of Object.entries(scenarios)) await verify(name, run)

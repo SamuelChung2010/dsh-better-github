@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { writeFile, readFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -20,7 +20,7 @@ const runtime = join(dirname(cmd), 'resources/app.asar/dsh')
 const ai = join(runtime, 'node_modules/@deepseek-ai')
 const profile = join(h.home, 'profiles/desktop')
 const artifact = process.env.BGH_ARCHIVE
-const source = artifact ? 'file:' + resolve(artifact) : 'link:' + resolve(root)
+const source = artifact ? 'file:' + resolve(artifact).replaceAll('\\', '/') : 'link:' + resolve(root)
 const init = join(h.base, 'init.mjs')
 const credential = randomBytes(32).toString('base64url')
 const lifecycle = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host']
@@ -75,11 +75,33 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
   assert.equal(status.workspace.repo, 'octo-lab/harbor')
   const target = { kind: 'issue', repo: status.workspace.repo, number: 128 }
   assert.equal((await request({ op: 'detail', ...target })).number, 128)
-  const preview = await request({ op: 'preview', mutation: { type: 'comment', ...target, body: 'Local desktop fixture.' } })
+  const preview = await request({ op: 'preview', mutation: { type: 'comment', ...target, body: '已复测中文输入法，选词后焦点仍在搜索框中。' } })
   assert.equal((await h.fake.calls()).filter(c => c.writing).length, 0)
   assert.equal((await request({ op: 'confirm', ticket: preview.ticket })).number, 128)
   assert.equal((await h.fake.calls()).filter(c => c.writing).length, 1)
   console.log('Desktop Host passed. Anonymous request rejected, workspace resolved and one fake write confirmed.')
+  // Exercise the UI served by the real Desktop Host without starting the
+  // single-instance shell or registering the system dsh: protocol handler.
+  if (process.env.BGH_DESKTOP_UI === '1') {
+    const { page, errors } = await h.open(address, {}, view => view.context().addCookies([{
+      url: address, name: 'dsh-desktop-session', value: credential, httpOnly: true, sameSite: 'Strict',
+    }]))
+    const nav = page.getByRole('navigation').first().getByRole('button', { name: 'GitHub', exact: true })
+    await nav.click()
+    const panel = page.locator('[data-bgh]')
+    await panel.locator('.bgh-row').filter({ hasText: '#128 ·' }).click()
+    await panel.getByText('已复测中文输入法，选词后焦点仍在搜索框中。', { exact: true }).waitFor()
+    assert.equal(await nav.count(), 1)
+    assert.deepEqual(errors, [])
+    assert.equal((await h.fake.calls()).filter(c => c.writing).length, 1)
+    await mkdir(join(root, '.dsh-test/screenshots'), { recursive: true })
+    await page.mouse.move(5, 5)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: join(root, '.dsh-test/screenshots/desktop-host.png'), animations: 'disabled' })
+    await page.close()
+    console.log('Desktop Host served the actual GitHub panel and displayed the confirmed comment in Chromium.')
+  }
   const exited = once(host, 'exit', { signal: AbortSignal.timeout(20000) })
   host.send({ type: 'shutdown' })
   assert.equal((await exited)[0], 0)

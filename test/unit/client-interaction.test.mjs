@@ -128,7 +128,7 @@ test('draft fallback is copyable when no session matches, without silently choos
     { workspaceId: 'w1', sessionIds: [] }, { workspaceId: 'w3', sessionIds: [] },
   ]))
   await click(get('.bgh-row'))
-  await click('把这条评论交给智能体')
+  await click('把这条评论交给智能体 · @ren')
   assert.equal(host.starts.length, 0)
   assert.ok(control('复制'))
   assert.equal(control('在会话中打开'), undefined)
@@ -335,4 +335,37 @@ test('external markdown cannot load images or activate embedded credentials and 
     }
     anchor.remove()
   }
+})
+
+for (const cancel of ['typing', 'blur', 'none']) {
+  test('Enter runs a keyword search immediately without ever opening a stale row — ' + cancel, async t => {
+    const delayed = Promise.withResolvers()
+    const { get, input, calls, window } = await mount(t, {
+      list: data => data.query ? delayed.promise : defaults.list,
+      detail: { ...issue, number: 555, title: 'Fresh' },
+    })
+    const field = get('input[type=search]')
+    await act(async () => field.focus())
+    await input(field, 'keyword')
+    assert.equal(get('.bgh-row'), null)
+    const enter = composing => act(async () => {
+      field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: composing }))
+    })
+    await enter(true)
+    assert.equal(calls.at(-1).query, '')
+    await enter(false)
+    assert.equal(calls.at(-1).query, 'keyword')
+    if (cancel === 'typing') await input(field, 'another')
+    if (cancel === 'blur') await act(async () => field.blur())
+    await act(async () => delayed.resolve({ items: [{ ...issue, number: 555 }], more: false }))
+    assert.deepEqual(calls.filter(data => data.op === 'detail').map(data => data.number), cancel === 'none' ? [555] : [])
+  })
+}
+
+test('empty open filter offers all states without claiming a repository has never had issues', async t => {
+  const { calls, get, click } = await mount(t, { list: { items: [], more: false } })
+  assert.match(get('main').textContent, /暂无开放中的议题/u)
+  await click('查看全部')
+  assert.equal(calls.at(-1).state, 'all')
+  assert.match(get('main').textContent, /暂无议题/u)
 })

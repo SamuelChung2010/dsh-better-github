@@ -98,12 +98,22 @@ export function usePages<K extends PageOp>(
   }
 }
 
-export function useDebounce(text: string, delay = 350, scope = ''): string {
-  const [state, setTerm] = React.useState({ text, scope })
-  if (scope !== state.scope) setTerm({ text, scope })
+/** Enter flushes the debounce. Typing, leaving the field or changing filters
+ * cancels the intent to open a result, independently of request cancellation. */
+export function useSearchTerm(text: string, scope = '') {
+  const term = text.trim()
+  const [state, set] = React.useState({ term, scope, enter: false })
+  const waiting = state.term !== term
+  if (scope !== state.scope) set({ term, scope, enter: false })
+  else if (state.enter && waiting) set({ ...state, enter: false })
   React.useEffect(() => {
-    const timer = setTimeout(() => setTerm({ text, scope }), delay)
+    if (!waiting) return
+    const timer = setTimeout(() => set({ term, scope, enter: false }), 350)
     return () => clearTimeout(timer)
-  }, [text, delay, scope])
-  return state.text.trim()
+  }, [term, scope, waiting])
+  const cancel = () => set(old => old.enter ? { ...old, enter: false } : old)
+  return {
+    term, waiting, submitted: state.enter && !waiting, cancel,
+    submit: () => set({ term, scope, enter: true }),
+  }
 }

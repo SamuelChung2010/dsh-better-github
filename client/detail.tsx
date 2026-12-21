@@ -6,7 +6,7 @@ import {
 import type { Target, Change } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead } from './data'
-import { Copy, Dialog, Dropdown, IconButton, Link, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
+import { Copy, Dialog, Dropdown, IconButton, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
 import { makeDraft, objectUrl, type Source } from './handoff'
 
 export type Section = 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
@@ -137,7 +137,8 @@ function Notes({ ctx, page, section, handoff }: {
         <strong>@{note.author || '—'}</strong>
         {note.state && <span>{reviewState(note.state)}</span>}
         {note.createdAt && <time dateTime={note.createdAt}>{timeText(note.createdAt, ctx.locale)}</time>}
-        {note.body && <IconButton label={t(section === 'comments' ? 'agentComment' : 'agentReview')} onClick={() => handoff({ note })}>
+        {note.body && <IconButton label={[t(section === 'comments' ? 'agentComment' : 'agentReview'), note.author && '@' + note.author,
+          note.path, note.line].filter(Boolean).join(' · ')} onClick={() => handoff({ note })}>
           <IconContextInjectionOutlineRegular size={16} />
         </IconButton>}
       </header>
@@ -192,7 +193,18 @@ function Checks({ ctx, target, handoff }: Props & { handoff(s: Source): void }) 
     {value.map((check, index) => <div key={index} className="bgh-check">
       <span data-state={check.bucket}>{t(check.bucket === 'cancel' ? 'cancelCheck' : check.bucket)}</span>
       <strong>{[check.workflow, check.name].filter(Boolean).join(' / ')}</strong>
-      {check.link && <Link href={check.link} label={t('viewWeb') + ' · ' + check.name}><IconRightUpOutlineRegular size={16} /></Link>}
+      {check.link && <CheckLink href={check.link} name={check.name} host={ctx.status.host} />}
     </div>)}
   </div>
+}
+
+function CheckLink({ href, name, host }: { href: string; name: string; host: string }) {
+  const t = useT()
+  const destination = new URL(href).host
+  const label = [t('openCheck'), name, destination].join(' · ')
+  return <Tooltip label={label} portal side="bottom" delayMs={400}>
+    <a className="bgh-link" href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
+      {destination !== host && <bdi>{destination}</bdi>}<IconRightUpOutlineRegular size={16} />
+    </a>
+  </Tooltip>
 }

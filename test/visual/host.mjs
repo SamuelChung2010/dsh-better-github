@@ -90,7 +90,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
     }
     child = undefined
   }
-  async function open(url, settings = {}) {
+  async function open(url, settings = {}, beforeNavigate) {
     browser ??= await chromium.launch({
       ...(process.env.BGH_CHROMIUM ? { executablePath: process.env.BGH_CHROMIUM } : { channel: 'chrome' }),
       headless: true,
@@ -109,6 +109,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
       const u = new URL(route.request().url())
       return u.origin === new URL(url).origin ? route.continue() : route.abort()
     })
+    await beforeNavigate?.(page)
     await page.goto(url)
     await page.getByRole('navigation').first().waitFor()
     const next = page.getByRole('button', { name: /^(继续|Continue)$/u }).first()

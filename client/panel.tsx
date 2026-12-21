@@ -5,7 +5,7 @@ import { Button, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconCh
 import type { Kind, ListQuery, Status, Target, Written, WriteAction } from '../src/contracts'
 import type { Key, Translate } from './locales'
 import { Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
-import { useDebounce, usePages, useRead } from './data'
+import { useSearchTerm, usePages, useRead } from './data'
 import { Account, Connect, RepositoryPicker } from './connection'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
@@ -232,12 +232,18 @@ function Catalog({ nav, ctx, update, open }: {
 }) {
   const t = useT()
   const { kind, state, filter, sort, repo } = nav
-  const term = useDebounce(nav.query, 350, kind)
+  const search = useSearchTerm(nav.query, JSON.stringify([repo, kind, state, filter, sort]))
+  const { term, waiting } = search
   const numbered = /^#?([1-9]\d{0,9})$/u
   const direct = numbered.exec(nav.query.trim())?.[1]
-  const page = usePages<'list'>(ctx.login, direct ? null : {
+  const page = usePages<'list'>(ctx.login, direct || waiting ? null : {
     op: 'list', repo, kind, state, filter, sort, query: term,
   }, ctx.revision)
+  React.useEffect(() => {
+    if (!search.submitted || page.loading) return
+    search.cancel()
+    if (!page.error && page.items[0]) open(page.items[0].number)
+  })
   const switchKind = (next: Kind) => {
     if (next !== kind) update({ kind: next, state: 'open', filter: 'all', query: '' })
   }
@@ -257,11 +263,11 @@ function Catalog({ nav, ctx, update, open }: {
       </div>
     </div>
     <Search value={nav.query} label={t(kind === 'issue' ? 'findIssue' : 'findPull')} change={query => update({ query })}
-      submit={() => { if (direct) open(Number(direct)); else if (page.items[0] && nav.query.trim() === term) open(page.items[0].number) }} />
+      submit={direct ? () => open(Number(direct)) : search.submit} cancel={search.cancel} />
     {direct && <Button size="sm" className="bgh-direct" onClick={event => open(Number(direct), event.currentTarget)}>
       {t(kind)} #{direct}
     </Button>}
-    {!direct && <><ul className="bgh-list" aria-label={t(kind)} aria-busy={page.loading}>
+    {!direct && <><ul className="bgh-list" aria-label={t(kind)} aria-busy={waiting || page.loading}>
       {page.items.map(item => {
         const Icon = kind === 'pr' ? IconBranchOutlineRegular : item.state === 'open' ? IssueGlyph : IconCheckCircleOutlineRegular
         return <li key={item.number}><Button className="bgh-row" onClick={event => open(item.number, event.currentTarget)}>
@@ -276,11 +282,14 @@ function Catalog({ nav, ctx, update, open }: {
         </Button></li>
       })}
     </ul>
-    <More page={page} refresh={ctx.refresh} />
-    {!page.items.length && !page.loading && !page.error && <div className="bgh-empty">
-      {state !== 'open' || filter !== 'all' || term ? <>
+    <More page={waiting ? { ...page, loading: true } : page} refresh={ctx.refresh} />
+    {!waiting && !page.items.length && !page.loading && !page.error && <div className="bgh-empty">
+      {filter !== 'all' || term || (state !== 'open' && state !== 'all') ? <>
         <p>{t('noResults')}</p>
         <Button variant="outline" size="sm" onClick={() => update({ query: '', state: 'open', filter: 'all' })}>{t('reset')}</Button>
+      </> : state === 'open' ? <>
+        <p>{t(kind === 'issue' ? 'noOpenIssue' : 'noOpenPull')}</p>
+        <Button variant="outline" size="sm" onClick={() => update({ state: 'all' })}>{t('showAll')}</Button>
       </> : <p>{t(kind === 'issue' ? 'noIssue' : 'noPull')}</p>}
     </div>}</>}
   </>
