@@ -67,7 +67,7 @@ function stopGit(child, transport) {
             // taskkill if Git exits on its own before taskkill starts processing.
             const args = ['/PID', String(child.pid), '/FI', 'IMAGENAME eq git.exe', '/T', '/F'];
             const killer = execFile(join(root, 'System32', 'taskkill.exe'), args, {
-                env: gitEnvironment({}), windowsHide: true, timeout: 3_000,
+                env: gitEnvironment({}), windowsHide: true, timeout: 6_000,
             }, () => {
                 if (child.exitCode === null && child.signalCode === null)
                     child.kill();

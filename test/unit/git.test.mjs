@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -103,8 +103,8 @@ test('cancelling a transport also stops its Git child helper', async t => {
   // connection. A surviving child would keep running after Git itself exits.
   await writeFile(join(cwd, 'helper.cjs'), [
     "const { writeFileSync } = require('node:fs')",
-    "writeFileSync('helper-ready', '')",
-    "setTimeout(() => writeFileSync('late-write', ''), 2000)",
+    "writeFileSync('helper-ready', String(process.pid))",
+    "setTimeout(() => writeFileSync('late-write', ''), 8000)",
   ].join('\n'))
   const controller = new AbortController()
   const result = runGit(cwd, ['-c', 'alias.probe=!node helper.cjs', 'probe'], {
@@ -116,7 +116,17 @@ test('cancelling a transport also stops its Git child helper', async t => {
   const aborted = await result
   assert.ok((await readdir(cwd)).includes('helper-ready'), aborted.stderr)
   assert.equal(aborted.name, 'AbortError')
-  await delay(2_100)
+  const pid = Number(await readFile(join(cwd, 'helper-ready'), 'utf8'))
+  assert.ok(Number.isSafeInteger(pid) && pid > 0)
+  // A process may take a moment to be reaped. Signal 0 only tests existence.
+  // A survivor that held Git's pipes until it exited naturally also leaves a marker.
+  const running = () => {
+    try { process.kill(pid, 0); return true }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error }
+  }
+  const until = Date.now() + 600
+  while (running() && Date.now() < until) await delay(20)
+  assert.equal(running(), false)
   assert.ok(!(await readdir(cwd)).includes('late-write'))
 })
 
