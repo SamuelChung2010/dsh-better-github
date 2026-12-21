@@ -1,0 +1,91 @@
+# 0.3.0 安装包验收
+
+[安装、更新和卸载](../README.md) · [本地安装包](../artifacts/dsh-better-github-0.3.0.tgz) · [SHA-256](../artifacts/dsh-better-github-0.3.0.tgz.sha256) · [UI 依据](ui.md) · [权限边界](architecture.md)
+
+本轮在 Windows 11 上运行已安装的 DeepSeek Harness 0.3.0-rc.4，构建 `63fc956a03bd0f5959dc06614651ee8016a6b53e`，协议 5。使用独立 Profile、独立工作区和无头 Chrome。仓库、账号、讨论和检查均为本地测试数据，模型回复由本机固定脚本提供。全程没有向真实 GitHub 仓库写入，未操作正式 DSH Profile，也未修改官方安装目录。
+
+## 实际运行界面
+
+同一个隔离 Web 实例，1360 × 860 CSS 像素，设备像素比 1。两页标题左上角均为 (335.5, 30)，高度 28 px，字号 20 px，字重 500，行高 28 px。下表可点击查看原图。
+
+| DSH 自动化任务 | 插件议题列表 |
+| --- | --- |
+| [![官方自动化任务页面](screenshots/native-automations.png)](screenshots/native-automations.png) | [![GitHub 工作页](screenshots/issues.png)](screenshots/issues.png) |
+
+| 流程 | 运行截图 |
+| --- | --- |
+| 安装与连接 | [已安装插件](screenshots/plugins.png) · [未登录](screenshots/connect.png) · [账号管理](screenshots/account.png) · [切换仓库](screenshots/repositories.png) |
+| 议题 | [讨论](screenshots/issue.png) · [Markdown 预览](screenshots/compose.png) · [提交前核对](screenshots/confirm.png) · [Desktop Host 确认后的评论](screenshots/desktop-host.png) |
+| PR | [创建草稿](screenshots/pull-editor.png) · [英文深色差异](screenshots/dark-diff.png) · [CI](screenshots/checks.png) · [合并风险提示](screenshots/merge.png) |
+| Agent | [失败检查交接](screenshots/handoff.png) · [会话中的引用](screenshots/session.png) · [助手链接菜单](screenshots/url-menu.png) · [原生审批](screenshots/agent-approval.png) |
+| 窄窗口和异常 | [窄列表](screenshots/compact-issues.png) · [窄 PR](screenshots/compact-pull.png) · [空列表](screenshots/empty.png) · [网络错误](screenshots/network.png) · [写入响应丢失](screenshots/recovery.png) |
+
+## 构建和自动化
+
+验收日期为 2026-12-21 UTC。本机使用 PowerShell 7.7、Node.js 24.19.0、npm 11.17.0、Git 2.54.0.windows.1、gh 2.106.1、Chrome 159.0.8154.112。桌面版自带的运行时为 Node.js 24.22.3 和 pnpm 11.28.5。
+
+从本地提交 `020fb00` 独立导出源码、脚本、测试、锁文件及打包输入，起始目录没有 `node_modules/`、`dist/` 和 `lib/`。用本机 npm 缓存离线安装锁定依赖，通过前后端严格类型检查并重新构建。两份 tgz 的 SHA-256 逐字一致。包内 71 个文件，124,701 字节，无需单独安装生产依赖。构建脚本会核对完整文件清单。原作者的 `LICENSE` 与上游 `1ec5132` 一致。
+
+```text
+96538279dd0814740336d75d9607a726a2e58636260cab2cb1217e8f03f6f234  dsh-better-github-0.3.0.tgz
+```
+
+Windows 的 POSIX 模式位断言已由安全行为检查替代。插件只通过 gh 查询身份，不自行存取令牌。[凭据测试](../test/unit/auth-store.test.mjs)在空目录验证没有新建文件、没有向宿主索取密钥，旧版两个路径的测试凭据均未被使用或改写。另有账号变更、并发取消和失效后的新探测测试。gh 自身的系统凭据库及其回退策略仍由用户管理。
+
+| 测试 | 通过 | 实际覆盖 |
+| --- | ---: | --- |
+| `npm test` | 184/184 | 协议、权限、凭据隔离、超时与取消、分页、Git 本地传输、会话、键盘交互、错误恢复 |
+| `npm run test:e2e` | 5/5 | 独立的 Fake gh 进程，面板和 Agent 贯通，包含拒绝路径和只读模式 |
+| `npm run test:compat` | 1/1 | 加载安装版的注册表、校验和调度，检查 20 个 Schema。4 种未获批准情况均无写入，允许一次执行一次 |
+| `npm run test:gh` | 1/1 | 本机 gh、空账号环境、回环 HTTP 服务。核对 GET 参数、中文、POST 标准输入 JSON、401 和 403 |
+
+上述 191 项均通过，无跳过或取消。以下宿主场景单独计数。
+
+## 隔离宿主实测
+
+Windows Desktop Host 使用 `desktop` Profile 的实际安装流程、临时 IPC 和会话。匿名请求被拒，解析工作区后可读取议题。评论预览阶段写入为零，确认后产生一条模拟评论，Chromium 在同一实例的详情页看到了这条评论。关闭主机、移除插件并检查 Profile 清单通过。为避免影响日常桌面实例，没有启动单实例 Electron 外壳或注册系统协议。
+
+Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/dsh.mjs)。截图时检查插件面板和弹窗中的可见按钮是否有无障碍名称。测试只对本地模拟数据计写入次数。
+
+| 场景 | 核验内容 | 模拟写入 |
+| --- | --- | ---: |
+| `browse` | 匿名请求在启动 gh 前被拒。与原生页比较标题，按键打开搜索结果、按 Esc 恢复焦点、切换私有仓库、排序、评审、行内评论、差异、检查和 CI 交接，返回后仍在原标签 | 0 |
+| `writes` | 议题创建、编辑、标签和负责人、评论、关闭及重开。草稿 PR 创建、编辑、评论及关闭。另一 PR 评审和压缩合并。双击预览或紧接着按 Enter 均不提交 | 11 |
+| `appearance` | 英文深色 1220 × 840 和 784 × 728，设备像素比 1.25。切换系统主题后背景随宿主从 `rgb(21, 21, 23)` 变为 `rgb(255, 255, 255)`。640 × 668 下长文本预览与放弃编辑可用，容器无横向溢出 | 0 |
+| `states` | 中文 1040 × 720，设备像素比 1.5。未登录、断网、无权限、空列表、换账号和大数据。列表从 25 项加载至 50 项，讨论跳到末页再回首批 20 条，加载 20 份文件摘要时只渲染一份补丁 | 0 |
+| `recovery` | 外部切换账号可恢复。Markdown 阻止外部图像请求，代码块内原文保留。模拟确认回包丢失，保留可复制的草稿并锁住重提，刷新后仅一条新议题 | 1 |
+| `session` | 交接时零模型调用，主动发送后仅调用本机模型一次。用键盘打开用户消息中的 #128，通过助手链接菜单打开 PR #132，返回同一会话，不预取列表 | 0 |
+| `approvals` | 本地模型通过真实 DSH 调用 `bgh_issue_create`。原生审批卡显示账号、仓库和内容。拒绝无写入，允许一次仅写入一次 | 1 |
+| `performance` | 预热 2 轮，再连续 12 轮打开面板、查看详情、返回列表和切回自动化任务，始终只有一个 GitHub 入口 | 0 |
+| `lifecycle` | 插件管理页热停用和启用。重启后可用，移除后入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
+
+9 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 28.92 MiB 变为 29.90 MiB，DOM 节点均为 2,276，事件监听器均为 278。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
+
+## 复现
+
+进入项目根目录，在可信的本机 DSH 上运行。先准备 Node.js 22.19 以上版本、Git、Chrome 和 gh。Windows 的模拟 gh 使用 .NET Framework 的 `csc.exe` 编译本地启动器。安装版兼容测试使用匹配的官方 ASAR。详见[兼容性测试](../test/compat/README.md)。
+
+```powershell
+npm ci
+npm run typecheck
+npm run test:all
+npm run test:compat
+npm run test:gh
+npm run pack:local
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.3.0.tgz'
+$env:BGH_DESKTOP_UI = '1'
+npm run test:desktop
+npm run test:visual
+```
+
+- `test:all` 包含构建、单元和端到端测试。可用 `npm run test:visual -- browse recovery` 单独重跑场景。截图写在 `.dsh-test/screenshots/`，不要提交临时配置、入口令牌或失败截图。
+- Web 测试在回环地址启动独立实例，先检查 PATH 首个 gh 的测试标记。使用临时 `DSH_HOME`、临时 gh 配置、本机模拟模型和独立浏览器上下文。未指定 `BGH_ARCHIVE` 时，Web 测试使用冻结的构建副本和 `link:`，Desktop Host 测试链接项目目录。Windows 默认从 `dsh.cmd` 解析宿主。独立 Web CLI 可用 `BGH_DSH_BIN` 指定可执行文件，Chromium 可用 `BGH_CHROMIUM` 指定。
+- 实测中发现的缺陷包括未归组会话误取仓库、快速回车打开旧结果、终端换号后显示旧数据、预览双击误触提交的风险，以及「复制草稿」在 Chromium 中可见但无无障碍名称。已调整实现并增加回归检查。
+
+## 验收边界
+
+- **平台**　未验证 macOS、Linux、其他 DSH 版本、原生窗口外壳、物理多屏缩放和真实屏幕阅读器。输入法合成走事件测试。设备像素比由浏览器模拟。
+- **GitHub**　未使用真实账号、私有仓库、企业 SSO、系统凭据库或远端工作流做联调。授权、分支保护和搜索索引可能影响结果。二进制或超大补丁可能只有摘要。已发送请求不能靠本地取消撤回。
+- **Agent**　实测覆盖原生会话、消息和审批流程。模型由本地确定性回复替代，未衡量不同模型的任务完成质量、费用或延迟。插件只约束自身工具，其他扩展和 Shell 权限需分别管理。
+
+下一步见[路线图](progress.md)和[产品取舍](decisions.md)。
