@@ -86,6 +86,7 @@ export function loadClient(env = {}, enableMessages = false) {
       },
     },
   }
+  let sessions = { a: { id: 'a', retainedBy: {} }, b: { id: 'b', retainedBy: { mainView: 1 } } }
   let workspaces = [{ workspaceId: 'w1', sessionIds: ['a'] }, { workspaceId: 'w2', sessionIds: ['b'] }]
   const activate = () => mod.apply(ctx)
   const dispose = () => effects.splice(0).reverse().forEach(fn => fn())
@@ -96,7 +97,7 @@ export function loadClient(env = {}, enableMessages = false) {
     return h(component, {
       ...props, t: ctx.locale.bind(pluginId),
       useLocale: select => select({ active: language }),
-      useSessions: select => select({ byId: { a: { id: 'a', retainedBy: {} }, b: { id: 'b', retainedBy: { mainView: 1 } } } }),
+      useSessions: select => select({ byId: sessions }),
       useWorkspaces: select => select({ phase: 'ready', items: workspaces }),
     })
   }
@@ -106,5 +107,6 @@ export function loadClient(env = {}, enableMessages = false) {
     locale(next) { language = next },
     panel(id) { active = id },
     workspaces(next) { workspaces = next },
+    sessions(next) { sessions = next },
   }
 }

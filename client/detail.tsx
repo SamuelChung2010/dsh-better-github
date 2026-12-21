@@ -9,13 +9,14 @@ import { usePages, useRead } from './data'
 import { Copy, Dialog, Dropdown, IconButton, Link, Loading, Markdown, More, Notice, timeText, useT } from './ui'
 import { makeDraft, objectUrl, type Source } from './handoff'
 
-type Section = 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
+export type Section = 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
 interface Props { ctx: PanelContext; target: Target }
 
-export function DetailPage({ ctx, target, back }: Props & { back(): void }) {
+export function DetailPage({ ctx, target, back, section, change }: Props & {
+  back(): void; section: Section; change(section: Section): void
+}) {
   const t = useT()
   const detail = useRead<'detail'>(ctx.login, { op: 'detail', ...target }, ctx.revision)
-  const [section, change] = React.useState<Section>('comments')
   const [draft, prepare] = React.useState<string>()
   const panel = React.useRef<HTMLElement>(null)
   const item = detail.value
@@ -28,10 +29,10 @@ export function DetailPage({ ctx, target, back }: Props & { back(): void }) {
   const canComment = ctx.can(pr ? 'pr.comment' : 'issue.update')
   const canMerge = pr && ctx.can('pr.merge') && item?.state === 'open' && !item.draft
   const canReview = pr && ctx.can('pr.review') && item?.state === 'open'
-  const sections: Section[] = pr ? ['comments', 'reviews', 'inline', 'files', 'checks'] : ['comments']
+  const sections: Section[] = ['comments', 'reviews', 'inline', 'files', 'checks']
 
   React.useEffect(() => { panel.current?.focus({ preventScroll: true }) }, [!!item])
-  if (detail.error) return <Notice error={detail.error} retry={detail.retry} />
+  if (detail.error) return <Notice error={detail.error} retry={detail.error === 'account-changed' || detail.error === 'not-connected' ? ctx.refresh : detail.retry} />
   if (!item) return <Loading />
   const handoff = (source: Source) => {
     const draft = makeDraft(t, ctx.status.host, target, item, source)
@@ -43,6 +44,11 @@ export function DetailPage({ ctx, target, back }: Props & { back(): void }) {
     : item.pull?.mergeable === false || status === 'dirty' ? 'conflict'
     : status === 'blocked' || status === 'behind' || status === 'unstable' ? status
     : status === 'clean' || status === 'has_hooks' ? undefined : 'mergeUnknown'
+  const description = <>
+    {item.body ? <Markdown text={item.body} /> : <p className="bgh-secondary">{t('noBody')}</p>}
+    {item.truncated && <div role="status" className="bgh-secondary">{t('cut')}</div>}
+    <div className="bgh-rule" />
+  </>
   const editable = canEdit && item.state !== 'merged'
   const toggle = item.state === 'closed' ? 'reopen' : pr ? 'closePull' : 'closeIssue'
   const newSession = <Tooltip label={t(ctx.workspaceId ? 'agentTip' : 'noWorkspace')} portal side="bottom" delayMs={400}>
@@ -87,20 +93,19 @@ export function DetailPage({ ctx, target, back }: Props & { back(): void }) {
           onClick={() => ctx.edit({ type: 'merge', target, item })}>{t('merge')}</Button>}
       </div>
     </div>}
-    {item.body ? <Markdown text={item.body} /> : <p className="bgh-secondary">{t('noBody')}</p>}
-    {item.truncated && <div role="status" className="bgh-secondary">{t('cut')}</div>}
-    <div className="bgh-rule" />
+    {!pr && description}
     <div className="bgh-filters">
-      <div className="bgh-tabs" role="group" aria-label={t('discussion')}>
+      {pr ? <div className="bgh-tabs" role="group" aria-label={t('discussion')}>
         {sections.map(tab => <Button size="sm" key={tab} className="bgh-tab" aria-pressed={section === tab}
           onClick={() => change(tab)}>{t(tab === 'comments' ? 'discussion' : tab)}
           {tab === 'comments' && !!item.comments && <span>{item.comments}</span>}
           {tab === 'files' && item.pull && <span>{item.pull.files}</span>}
         </Button>)}
-      </div>
+      </div> : <h2 className="bgh-subhead">{t('discussion')}{!!item.comments && <span> {item.comments}</span>}</h2>}
       {canComment && section === 'comments' &&
         <Button variant="outline" size="sm" onClick={() => ctx.edit({ type: 'comment', target, item })}>{t('addComment')}</Button>}
     </div>
+    {pr && section === 'comments' && description}
     {section === 'files' ? <Files ctx={ctx} target={target} /> :
       section === 'checks' ? <Checks ctx={ctx} target={target} handoff={handoff} /> :
         <Notes ctx={ctx} page={notes} section={section} handoff={handoff} />}

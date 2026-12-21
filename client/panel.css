@@ -267,6 +267,17 @@
 }
 
 .bgh-detail { min-width: 0; outline: none; }
+.bgh-detail-pane { scroll-padding-top: calc(76px + var(--dsh-frame-top-clearance, 0px)); }
+.bgh-detail-pane .bgh-heading {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  background: var(--dsw-alias-bg-base);
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+.bgh-subhead { margin: 0; font: inherit; font-weight: 500; }
+.bgh-subhead span { color: var(--dsw-alias-label-secondary); font-size: 13px; font-weight: 400; }
 .bgh-detail-top { align-items: flex-start; }
 .bgh-detail-top h1 { flex: 1 1 340px; }
 .bgh-detail-top .bgh-actions { gap: 6px; }

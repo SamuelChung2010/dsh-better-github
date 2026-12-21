@@ -95,7 +95,7 @@ test('opening the main panel uses the workspace retaining mainView and aborts re
   assert.ok(signals.every(signal => signal.aborted))
 })
 
-test('signed-out, missing and environment-based gh never offer credential collection', async t => {
+test('a signed-out account offers an external terminal command in both languages', async t => {
   const { calls, get, click, host, render } = await mount(t, { status: { ...status, login: null } })
   assert.equal(get('input, textarea'), null)
   assert.match(get('main').textContent, /gh auth login --hostname github.com --web/u)
@@ -190,4 +190,86 @@ test('a handoff from an unrelated enterprise host cannot read a same-named repos
   })
   assert.deepEqual(calls.map(x => x.op), ['status'])
   assert.match(get('[role=alert]').textContent, /服务器不匹配/u)
+})
+
+test('missing gh links to installation, then refreshes into the environment account without credential commands', async t => {
+  const { get, click, calls } = await mount(t, {
+    status: data => data.refresh ? { ...status, source: 'env', accounts: ['lin', 'mira'] } : { ok: false, code: 'gh-missing' },
+  })
+  assert.match(get('main').textContent, /未找到 GitHub CLI/u)
+  assert.equal(get('main a').href, 'https://cli.github.com/')
+  assert.equal(get('input, textarea'), null)
+  await click('重试')
+  await click('GitHub 账号 · lin')
+  const modal = get('[role=dialog]')
+  assert.match(modal.textContent, /环境变量/u)
+  assert.doesNotMatch(modal.textContent, /gh auth|mira/u)
+  assert.equal(modal.querySelector('input, textarea'), null)
+  assert.deepEqual(calls.map(data => data.op), ['status', 'status', 'list'])
+})
+
+test('refresh re-detects a changed origin within the same DSH workspace and resets the previous filters', async t => {
+  const { calls, get, click, input } = await mount(t, {
+    status: data => data.refresh ? { ...status, workspace: { ...status.workspace, repo: 'octo-lab/keel' } } : status,
+  })
+  await input(get('input[type=search]'), '#128')
+  await click('刷新')
+  assert.equal(calls.at(-1).repo, 'octo-lab/keel')
+  assert.equal(calls.at(-1).op, 'list')
+  assert.equal(get('input[type=search]').value, '')
+  assert.equal(get('.bgh-repo span').textContent, 'octo-lab/keel')
+})
+
+test('detail reloads refresh the hidden catalog only once on return', async t => {
+  const { get, click, calls } = await mount(t)
+  await click(get('.bgh-row'))
+  await click('刷新')
+  await click('刷新')
+  const count = op => calls.filter(data => data.op === op).length
+  assert.equal(count('list'), 1)
+  assert.equal(count('detail'), 3)
+  await click('议题')
+  assert.equal(count('list'), 2)
+  await click(get('.bgh-row'))
+  await click('议题')
+  assert.equal(count('list'), 2)
+})
+
+test('losing a confirmation response preserves the text and locks resubmission even after editing', async t => {
+  const { get, click, control, input, calls } = await mount(t, {
+    preview: ({ mutation }) => ({ ticket: 'once', mutation, login: 'lin', host: 'github.com' }),
+    confirm: () => undefined,
+  })
+  await click('新建议题')
+  await input(get('input[aria-label="标题"]'), 'Issue title')
+  await input(get('textarea'), 'Please inspect.')
+  await click('预览操作')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 620)))
+  await click('确认操作')
+  assert.match(get('[role=alert]').textContent, /未能确认写入结果/u)
+  assert.equal(get('textarea').value, 'Please inspect.')
+  await input(get('textarea'), 'Please inspect this.')
+  assert.equal(control('预览操作').disabled, true)
+  assert.equal(calls.filter(x => x.op === 'confirm').length, 1)
+})
+
+test('an ungrouped session never inherits the only unrelated workspace', async t => {
+  const { calls } = await mount(t, {}, h => h.workspaces([{ workspaceId: 'w1', sessionIds: ['a'] }]))
+  assert.equal(calls[0].workspaceId, undefined)
+})
+
+test('a side session follows subagent parents to the workspace row and handles missing and cyclic parents', async t => {
+  const rows = {
+    a: { id: 'a', retainedBy: {} },
+    b: { id: 'b', retainedBy: { mainView: 1 }, origin: 'side', parentId: 'c' },
+    c: { id: 'c', retainedBy: {}, origin: 'subagent', parentId: 'a' },
+  }
+  const { calls, host, render } = await mount(t, {}, h => h.sessions(rows))
+  assert.equal(calls[0].workspaceId, 'w1')
+  host.sessions({ ...rows, c: { ...rows.c, parentId: 'missing' } })
+  await render()
+  assert.equal(calls.filter(x => x.op === 'status').at(-1).workspaceId, undefined)
+  host.sessions({ ...rows, c: { ...rows.c, parentId: 'b' } })
+  await render()
+  assert.equal(calls.filter(x => x.op === 'status').at(-1).workspaceId, 'w2')
 })

@@ -7,16 +7,36 @@ import type { Key, Translate } from './locales'
 import { Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
 import { useDebounce, usePages, useRead } from './data'
 import { Account, Connect, RepositoryPicker } from './connection'
-import { DetailPage } from './detail'
+import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
 
 type Selector<T> = <R>(select: (snapshot: T) => R) => R
 
+interface SessionRow {
+  id: string
+  retainedBy: { mainView?: number }
+  origin?: string
+  parentId?: string
+}
+
+// Match the DSH workspace tree. The original session remains the return destination.
+function groupSession(rows: Record<string, SessionRow>, current?: string) {
+  let row = current ? rows[current] : undefined
+  const seen = new Set<string>()
+  while (row?.parentId && (row.origin === 'side' || row.origin === 'subagent')) {
+    const parent: SessionRow | undefined = rows[row.parentId]
+    if (!parent || seen.has(row.id)) break
+    seen.add(row.id)
+    row = parent
+  }
+  return row?.id
+}
+
 interface PanelProps {
   t: Translate
   useLocale: Selector<{ active: string }>
-  useSessions: Selector<{ byId: Record<string, { id: string; retainedBy: { mainView?: number } }> }>
+  useSessions: Selector<{ byId: Record<string, SessionRow> }>
   useWorkspaces: Selector<{ phase: string; items: { workspaceId: string; sessionIds: string[] }[] }>
   restore(): Navigation | undefined
   jump(): Jump | undefined
@@ -30,7 +50,10 @@ interface PanelProps {
 export interface Navigation extends Omit<ListQuery, 'page'> {
   workspaceId?: string
   login: string
+  host: string
+  workspaceRepo: string | null
   number?: number
+  section?: Section
 }
 
 export interface PanelContext {
@@ -40,12 +63,13 @@ export interface PanelContext {
   revision: number
   workspaceId?: string
   start: PanelProps['start']
+  refresh(): void
   can(action: WriteAction): boolean
   edit(mode: EditorMode): void
 }
 
 function initial(status: Status, workspaceId?: string): Navigation {
-  return { workspaceId, login: status.login!, repo: status.workspace.repo ?? '', kind: 'issue',
+  return { workspaceId, workspaceRepo: status.workspace.repo, host: status.host, login: status.login!, repo: status.workspace.repo ?? '', kind: 'issue',
     query: '', state: 'open', filter: 'all', sort: 'updated' }
 }
 
@@ -54,9 +78,10 @@ export function Panel(props: PanelProps) {
   const locale = props.useLocale(s => s.active)
   const [jump] = React.useState(props.jump)
   React.useLayoutEffect(() => props.entered(jump), [jump])
-  const sessionId = props.useSessions(s => Object.values(s.byId).find(x => x.retainedBy.mainView)?.id)
-  const workspaceId = props.useWorkspaces(s => s.items.find(w => !!sessionId && w.sessionIds.includes(sessionId))?.workspaceId
-    ?? (s.items.length === 1 ? s.items[0]?.workspaceId : undefined))
+  const sessionId = props.useSessions(s => Object.values(s.byId).find(x => (x.retainedBy.mainView ?? 0) > 0)?.id)
+  const owner = props.useSessions(s => groupSession(s.byId, sessionId))
+  const workspaceId = props.useWorkspaces(s => owner ? s.items.find(w => w.sessionIds.includes(owner))?.workspaceId
+    : !sessionId && s.phase === 'ready' && s.items.length === 1 ? s.items[0]?.workspaceId : undefined)
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   const status = access.value
@@ -92,11 +117,14 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const [nav, setNav] = React.useState<Navigation>(() => {
     if (incoming) return { ...initial(status, workspaceId), ...incoming.target }
     const saved = restore()
-    return saved && saved.login === status.login && saved.workspaceId === workspaceId ? saved : initial(status, workspaceId)
+    return saved && saved.login === status.login && saved.host === status.host && saved.workspaceId === workspaceId
+      && saved.workspaceRepo === status.workspace.repo ? saved : initial(status, workspaceId)
   })
   const { repo, kind, number, login } = nav
   const [dialog, show] = React.useState<'repo' | 'account' | EditorMode>()
   const [revision, reload] = React.useReducer((n: number) => n + 1, 0)
+  const [listRevision, syncList] = React.useState(0)
+  const [visited, visit] = React.useState(!number)
   const [result, notify] = React.useState<Written>()
   const opener = React.useRef<HTMLElement | null>(null)
   const list = React.useRef<HTMLDivElement>(null)
@@ -105,7 +133,9 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   React.useLayoutEffect(() => { if (!incoming) remember(nav) }, [nav, incoming, remember])
   const goBack = () => {
     if (incoming) { returnToSession(); return }
-    update({ number: undefined })
+    visit(true)
+    syncList(revision)
+    update({ number: undefined, section: undefined })
     requestAnimationFrame(() => {
       if (list.current) list.current.scrollTop = top.current
       const control = opener.current?.isConnected ? opener.current : list.current?.querySelector<HTMLInputElement>('input[type="search"]')
@@ -115,10 +145,10 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const open = (id: number, button?: HTMLElement) => {
     top.current = list.current?.scrollTop ?? 0
     opener.current = button ?? null
-    update({ number: id })
+    update({ number: id, section: undefined })
   }
   const ctx: PanelContext = {
-    status, login, locale, revision, start, workspaceId, edit: show,
+    status, login, locale, revision, start, workspaceId, edit: show, refresh,
     can: action => !status.readOnly && (status.allowedActions.includes('*') || status.allowedActions.includes(action)),
   }
   const make = kind === 'issue' ? 'newIssue' : 'newPull'
@@ -128,7 +158,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const close = () => show(undefined)
   const target: Target | undefined = number ? { repo, kind, number } : undefined
   return <>
-    {!incoming && <div className="bgh-pane" hidden={!!number} ref={list}>
+    {!incoming && visited && <div className="bgh-pane" hidden={!!number} ref={list}>
       <div className="bgh-page">
         <header className="bgh-heading">
           <div className="bgh-name"><h1>{t('panel')}</h1>
@@ -145,7 +175,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
             {create}
           </div>
         </header>
-        {repo ? <Catalog key={repo} nav={nav} ctx={ctx} update={update} open={open} />
+        {repo ? <Catalog key={repo} nav={nav} ctx={{ ...ctx, revision: listRevision }} update={update} open={open} />
           : <div className="bgh-empty">
             <h2>{t('noRepository')}</h2>
             <p>{t('noRepoHelp')}</p>
@@ -153,7 +183,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
           </div>}
       </div>
     </div>}
-    {target && <div className="bgh-pane" key={target.number}>
+    {target && <div className="bgh-pane bgh-detail-pane" key={target.number}>
       <div className="bgh-page">
         <header className="bgh-heading">
           <div className="bgh-name">
@@ -163,7 +193,8 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
           </div>
           <Button size="sm" variant="outline" aria-label={t('refresh')} icon={<IconRefreshOutlineRegular size={14} />} onClick={reload}>{t('refresh')}</Button>
         </header>
-        <DetailPage ctx={ctx} target={target} back={goBack} />
+        <DetailPage ctx={ctx} target={target} back={goBack}
+          section={nav.section ?? 'comments'} change={section => update({ section })} />
       </div>
     </div>}
     {dialog === 'account' && <Account status={status} close={close} refresh={refresh} />}
@@ -175,6 +206,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
       close()
       notify(value)
       if (!target) open(value.number)
+      else if (dialog.type === 'review') update({ section: 'reviews' })
       reload()
     }} />}
     {result && <Toast text={result.ignored.length ? t('partial') + ' · ' + result.ignored.map(t).join(', ') : t('published')}

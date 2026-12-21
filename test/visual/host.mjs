@@ -1,8 +1,8 @@
 /** Actual DSH, isolated profile, private test browser and local-only GitHub fixture. */
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { join, resolve, dirname } from 'node:path'
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
@@ -107,7 +107,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
     // The mock harness never needs remote images, resources or credentials.
     await page.route('**/*', route => {
       const u = new URL(route.request().url())
-      return u.hostname === '127.0.0.1' ? route.continue() : route.abort()
+      return u.origin === new URL(url).origin ? route.continue() : route.abort()
     })
     await page.goto(url)
     await page.getByRole('navigation').first().waitFor()
@@ -124,6 +124,14 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
   return {
     base, home, cwd, fake, cli, plugin, logs, start, stop, open,
     desktop: args.includes('--expose-internals') ? { cmd, env, docs } : undefined,
-    async dispose() { try { await browser?.close() } finally { await stop() } },
+    async dispose() {
+      try { await browser?.close() } finally { await stop() }
+      // Only remove this run's fresh tree, never a redirected profile or the shared output.
+      const owned = await realpath(base)
+      if (dirname(owned) !== await realpath(scratch) || basename(owned) !== basename(base) || !basename(owned).startsWith(prefix)) {
+        throw new Error('Refusing to remove a redirected test profile.')
+      }
+      await rm(owned, { recursive: true, maxRetries: 5, retryDelay: 150 })
+    },
   }
 }

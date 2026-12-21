@@ -32,6 +32,13 @@ export async function request<K extends Operation>(login: string | undefined, da
     })
     payload = await response.json() as ResponseData
     if (payload?.ok !== true && payload?.ok !== false) throw new Error()
+    if (payload.ok && uncertain) {
+      const result = payload.value
+      if (!result || !('number' in result) || !Number.isSafeInteger(result.number) || result.number <= 0
+        || !('ignored' in result) || !Array.isArray(result.ignored)
+        || result.ignored.some(x => x !== 'labels' && x !== 'assignees')) throw new Error()
+    }
+    if (!payload.ok && typeof payload.code !== 'string') throw new Error()
   } catch {
     throw new PanelError(uncertain ? 'unknown-result' : 'transport')
   }
@@ -46,6 +53,8 @@ export function useRead<K extends Operation>(login: string | undefined, data: Qu
   const [state, setState] = React.useState<Load<PanelResults[K]>>()
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
   const key = JSON.stringify([login, data, revision, attempt])
+  // Never resurrect stale results if the same query is revisited after a disabled interval.
+  if (state && state.key !== key) setState(undefined)
   React.useEffect(() => {
     if (!data) return
     const controller = new AbortController()

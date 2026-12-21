@@ -12,6 +12,8 @@ const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
 const output = resolve(root, '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
+const scenarios = { browse, writes: editAndPublish, appearance, states, session, approvals, performance: performanceChecks, lifecycle }
+for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('session') || include('approvals') ? await createModel() : undefined
 const h = await createHost({ patches: model?.patches }).catch(async error => { await model?.dispose(); throw error })
@@ -181,6 +183,7 @@ async function browse() {
   await capture('handoff')
   await launch()
   await text(prTitle).last().waitFor()
+  await button('分析失败的检查').waitFor()
   await button('拉取请求').click()
   await item(132).waitFor()
   assert.equal(await writes(), 0)
@@ -450,6 +453,44 @@ async function approvals() {
   }
 }
 
+async function performanceChecks() {
+  await open()
+  const cdp = await page.context().newCDPSession(page)
+  const sample = async () => {
+    await page.waitForTimeout(450)
+    await cdp.send('HeapProfiler.collectGarbage')
+    const { usedSize } = await cdp.send('Runtime.getHeapUsage')
+    const { nodes, jsEventListeners } = await cdp.send('Memory.getDOMCounters')
+    return { heapMiB: +(usedSize / 2 ** 20).toFixed(2), nodes, jsEventListeners }
+  }
+  async function cycle() {
+    await launch()
+    await item(128).waitFor()
+    await item(128).click()
+    await text(/侧栏的交互已提交/u).waitFor()
+    await button('议题').click()
+    await item(128).waitFor()
+    await nav('自动化任务').click()
+    await panel().waitFor({ state: 'hidden' })
+    assert.equal(await nav('GitHub').count(), 1)
+  }
+  try {
+    for (let i = 0; i < 2; i++) await cycle()
+    const before = await sample()
+    for (let i = 0; i < 12; i++) await cycle()
+    const after = await sample()
+    console.log('  full DSH page after GC, 12 cycles', before, '→', after)
+    // Regression alarms for leaked panels. The host also lazily caches UI resources.
+    assert.ok(after.heapMiB < before.heapMiB + 12)
+    assert.ok(after.nodes < before.nodes + 1500)
+    assert.ok(after.jsEventListeners < before.jsEventListeners + 500)
+    const calls = (await h.fake.calls()).length
+    await page.waitForTimeout(1800)
+    assert.equal((await h.fake.calls()).length, calls)
+    assert.equal(await writes(), 0)
+  } finally { await cdp.detach() }
+}
+
 async function lifecycle() {
   await open()
   await launch()
@@ -513,13 +554,7 @@ try {
   const source = process.env.BGH_ARCHIVE ? 'file:' + resolve(process.env.BGH_ARCHIVE) : 'link:' + snapshot
   await h.plugin('add', source)
   url = await h.start()
-  await verify('browse', browse)
-  await verify('writes', editAndPublish)
-  await verify('appearance', appearance)
-  await verify('states', states)
-  await verify('session', session)
-  await verify('approvals', approvals)
-  await verify('lifecycle', lifecycle)
+  for (const [name, run] of Object.entries(scenarios)) await verify(name, run)
 } catch (error) {
   console.error('FAILED', safe(error.stack || error))
   if (page && !page.isClosed()) {
