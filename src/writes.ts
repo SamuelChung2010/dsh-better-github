@@ -6,6 +6,7 @@ import { ghApi, GhError, type GhOptions, isLogin, isRepository, redact } from '.
 import { actionAllowed } from './approval.js'
 import { isBranch } from './git.js'
 import { readGitHub } from './reads.js'
+import { readRepositoryTarget } from './tools/targets.js'
 import type { AuthStore } from './auth.js'
 
 const LIFETIME = 2 * 60_000
@@ -224,7 +225,8 @@ export class WritePreviews {
     check(preview && preview.login === login && preview.host === this.config.host, 'expired')
     const m = preview.mutation
     this.#check(m)
-    await this.#inspect(m, options)
+    if ('number' in m) await this.#inspect(m, options)
+    else await readRepositoryTarget(m.repo, options)
     const account = await this.store.status(options.signal, true)
     check(account.login === login, 'account-changed')
     check(preview.expires > Date.now(), 'expired')

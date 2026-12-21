@@ -4,7 +4,7 @@ import { isBranch, preparePush, readWorkspace } from '../git.js'
 import type { ToolExecutionLike } from '../types.js'
 import { isRepoPath, optionalString, resolveRepo, type ToolRuntime } from './shared.js'
 import { parseReviewComments } from './pulls.js'
-import { readTarget, verifyThreadTarget } from './targets.js'
+import { canMerge, readRepositoryTarget, readTarget, verifyThreadTarget } from './targets.js'
 
 type Args = Record<string, unknown>
 
@@ -123,7 +123,7 @@ export async function prepareWrite(runtime: ToolRuntime, exec: ToolExecutionLike
     check(typeof head === 'string', 'Specify a remote head branch for this repository.')
     const parts = head.split(':')
     check(parts.length <= 2 && (parts.length === 1 || isLogin(parts[0]!)) && isBranch(parts.at(-1)!), 'Invalid PR head branch.')
-    const base = args.base ?? (await ghApi<{ default_branch?: string }>('repos/' + repo, opts)).default_branch
+    const base = args.base ?? (await readRepositoryTarget(repo, opts)).default_branch
     check(typeof base === 'string' && isBranch(base), 'Could not determine the target branch. Specify base.')
     check(head !== base, 'The head and base must differ.')
     return { ...target, head, base }
@@ -165,7 +165,7 @@ export async function prepareWrite(runtime: ToolRuntime, exec: ToolExecutionLike
       check(args.expectedHeadSha === undefined || args.expectedHeadSha === pr.head.sha, 'The reviewed commit changed. Review the latest head first.')
       target.headSha = pr.head.sha
       if (name === 'bgh_pr_merge') {
-        check(pr.state === 'open' && !pr.merged && !pr.draft && pr.mergeable !== false, 'Resolve conflicts and open the PR for review before merging.')
+        check(canMerge(pr), 'Merge blocked. Check the PR state, branch rules, reviews and checks.')
         check(pr.base?.ref && isBranch(pr.base.ref), 'Could not pin the pull request base branch.')
         target.base = pr.base.ref
         if (pr.head.ref && isBranch(pr.head.ref)) target.head = pr.head.ref

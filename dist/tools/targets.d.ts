@@ -1,6 +1,6 @@
 /** Shared read-only identity checks before and after DSH approval. */
 import { type GhOptions } from '../gh.js';
-interface WriteTarget {
+interface RestTarget {
     number: number;
     repository_url?: string;
     pull_request?: unknown;
@@ -19,10 +19,18 @@ interface WriteTarget {
     draft?: boolean;
     merged?: boolean;
     mergeable?: boolean;
+    mergeable_state?: string;
     updated_at?: string;
 }
 type Args = Record<string, unknown>;
-export declare function readTarget(kind: 'issue' | 'pr', args: Args, opts: GhOptions): Promise<WriteTarget>;
+/** gh follows repository redirects. Never carry a write grant across a rename or transfer. */
+export declare function readRepositoryTarget(repo: string, opts: GhOptions): Promise<{
+    full_name: string;
+    default_branch?: string;
+}>;
+/** Mirror the panel's known blockers, including states where GitHub still says mergeable=true. */
+export declare function canMerge(pr: RestTarget): boolean;
+export declare function readTarget<T extends object = object>(kind: 'issue' | 'pr', args: Args, opts: GhOptions): Promise<RestTarget & T>;
 /** GraphQL node IDs are global. A thread may not expand an approval beyond the named PR. */
 export declare function verifyThreadTarget(args: Args, opts: GhOptions): Promise<void>;
 export {};

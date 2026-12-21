@@ -7,6 +7,10 @@ import { createRuntime } from '../../dist/tools/shared.js'
 import { mockGh, signedIn } from './mock-gh.mjs'
 
 export const repo = 'octo-lab/harbor'
+export const repository = { full_name: repo, default_branch: 'main' }
+export const repositoryPath = 'repos/' + repo
+export const issue = { number: 128, repository_url: 'https://api.github.com/repos/' + repo }
+export const pullView = { number: 131, url: 'https://github.com/' + repo + '/pull/131' }
 export const sha = 'a'.repeat(40)
 export const pr = {
   number: 131, state: 'open', head: { sha, ref: 'feature' },

@@ -1,7 +1,7 @@
 /** Shared read-only identity checks before and after DSH approval. */
-import { apiBase, ghApi, GhError, ghGraphql, type GhOptions } from '../gh.js'
+import { apiBase, ghApi, GhError, ghGraphql, isRepository, type GhOptions } from '../gh.js'
 
-interface WriteTarget {
+interface RestTarget {
   number: number
   repository_url?: string
   pull_request?: unknown
@@ -12,15 +12,32 @@ interface WriteTarget {
   draft?: boolean
   merged?: boolean
   mergeable?: boolean
+  mergeable_state?: string
   updated_at?: string
 }
 
 type Args = Record<string, unknown>
 
-export async function readTarget(kind: 'issue' | 'pr', args: Args, opts: GhOptions): Promise<WriteTarget> {
+/** gh follows repository redirects. Never carry a write grant across a rename or transfer. */
+export async function readRepositoryTarget(repo: string, opts: GhOptions) {
+  const data = await ghApi<{ full_name: string; default_branch?: string }>('repos/' + repo, opts)
+  if (!isRepository(data?.full_name) || data.full_name.toLowerCase() !== repo.toLowerCase()) {
+    throw new GhError('conflict', 'Could not verify the repository name. Reopen the intended repository.')
+  }
+  return data
+}
+
+/** Mirror the panel's known blockers, including states where GitHub still says mergeable=true. */
+export function canMerge(pr: RestTarget): boolean {
+  const status = pr.mergeable_state ?? 'unknown'
+  return pr.state === 'open' && !pr.merged && !pr.draft && pr.mergeable !== false
+    && typeof status === 'string' && !['blocked', 'dirty', 'behind', 'draft'].includes(status.toLowerCase())
+}
+
+export async function readTarget<T extends object = object>(kind: 'issue' | 'pr', args: Args, opts: GhOptions) {
   const repo = String(args.repo)
   const path = 'repos/' + repo + (kind === 'pr' ? '/pulls/' : '/issues/') + String(args.number)
-  const data = await ghApi<WriteTarget>(path, opts)
+  const data = await ghApi<RestTarget & T>(path, opts)
   const expected = (apiBase(opts.host ?? 'github.com') + '/repos/' + repo).toLowerCase()
   // PRs are addressable via the Issues API. Only the actual Pulls API shape
   // verifies a PR, and redirects must not change repository or object identity.

@@ -5,7 +5,7 @@ import { promptText } from '../../dist/prompt.js'
 import { MIXED_TOOLS, WRITE_TOOLS } from '../../dist/tools/index.js'
 import { boundedResult } from '../../dist/tools/shared.js'
 import { parseReviewComments } from '../../dist/tools/pulls.js'
-import { agentHost, pr, repo, response, sha } from '../helpers/agent-host.mjs'
+import { agentHost, issue, pr, pullView, repo, response, sha } from '../helpers/agent-host.mjs'
 
 test('the 20 original operations register once in a distinct namespace and expose compact structured outputs', t => {
   const host = agentHost(t)
@@ -224,7 +224,7 @@ test('issue and PR lists expose continuation cursors and a single typed GraphQL 
 test('issue reads skip unnecessary comment requests and preserve the next page', async t => {
   const host = agentHost(t, ({ path }) => path.includes('/comments?')
     ? response([{ id: 1, body: 'Example' }])
-    : response({ number: 128, title: 'Bug', body: 'Repro', comments: 5 }))
+    : response({ ...issue, title: 'Bug', body: 'Repro', comments: 5 }))
   const metadata = await host.read('bgh_issue', { repo, number: 128, includeComments: false })
   assert.equal(metadata.issue.title, 'Bug')
   assert.equal(host.reads().length, 1)
@@ -234,13 +234,46 @@ test('issue reads skip unnecessary comment requests and preserve the next page',
   assert.match(host.reads().at(-1).args[1], /comments\?per_page=1&page=2/u)
 })
 
+test('issue and PR reads reject transferred or unverifiable targets before loading any extra section', async t => {
+  let current
+  const host = agentHost(t, () => response(current))
+  for (const change of [
+    { number: 999 }, { repository_url: 'https://api.github.com/repos/different/project' },
+    { repository_url: undefined }, { repository_url: 'https://other.invalid/repos/' + repo },
+    { pull_request: { url: 'fixture' } },
+  ]) {
+    current = { ...issue, title: 'Other item', comments: 1, ...change }
+    const start = host.reads().length
+    const result = await host.read('bgh_issue', { repo, number: issue.number })
+    assert.equal(result.code, 'conflict')
+    assert.equal(result.issue, undefined)
+    assert.equal(host.reads().length, start + 1)
+  }
+  for (const change of [
+    { number: 999 }, { url: undefined }, { url: 'https://github.com/elsewhere/archive/pull/131' },
+    { url: 'https://other.invalid/' + repo + '/pull/131' }, { url: 'https://github.com/' + repo + '/issues/131' },
+    { url: 'https://github.com/' + repo + '/pull/13' },
+  ]) {
+    current = { ...pullView, ...change }
+    const start = host.reads().length
+    const result = await host.read('bgh_pr', { repo, number: pullView.number, include: ['threads', 'files', 'diff', 'comments'] })
+    assert.equal(result.code, 'conflict')
+    assert.equal(result.pullRequest, undefined)
+    assert.equal(host.reads().length, start + 1)
+  }
+  current = { ...issue, comments: 0 }
+  assert.equal((await host.read('bgh_issue', { repo: repo.toUpperCase(), number: issue.number })).status, 'ok')
+  current = pullView
+  assert.equal((await host.read('bgh_pr', { repo: repo.toUpperCase(), number: pullView.number })).status, 'ok')
+})
+
 test('a long issue body never crowds out the comments on the first or final page', async t => {
   const host = agentHost(t, ({ path }) => {
     if (path.includes('/comments?')) {
       const page = Number(new URLSearchParams(path.split('?')[1]).get('page'))
       return response([{ id: page, body: 'comment ' + page }])
     }
-    return response({ number: 128, title: 'Bug', body: 'x'.repeat(50_000), comments: 2 })
+    return response({ ...issue, title: 'Bug', body: 'x'.repeat(50_000), comments: 2 })
   })
   for (const page of [1, 2]) {
     const item = await host.read('bgh_issue', { repo, number: 128, limit: 1, page })
@@ -257,7 +290,7 @@ test('a long issue body never crowds out the comments on the first or final page
 test('PR details only expand requested sections, supply typed thread numbers and count failures correctly', async t => {
   const host = agentHost(t, ({ args, path }) => {
     if (args[0] === 'pr' && path === 'view') return response({
-      number: 131, changedFiles: 2, statusCheckRollup: [
+      ...pullView, changedFiles: 2, statusCheckRollup: [
         { status: 'COMPLETED', conclusion: 'FAILURE' }, { status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'QUEUED' },
         { status: 'COMPLETED', conclusion: 'SKIPPED' }, { status: 'COMPLETED', conclusion: 'NEUTRAL' },
       ],
@@ -289,7 +322,7 @@ test('PR details only expand requested sections, supply typed thread numbers and
 test('PR, commit and compare report omitted patches even if the first patch exactly fills the budget', async t => {
   const files = [{ filename: 'a', patch: '12345678' }, { filename: 'b', patch: 'abc' }]
   const host = agentHost(t, ({ path }) => {
-    if (path === 'view') return response({ number: 131, changedFiles: 2 })
+    if (path === 'view') return response({ ...pullView, changedFiles: 2 })
     if (path.includes('/files?')) return response(files)
     return response({ sha, commit: { message: 'fix' }, files, commits: [], total_commits: 0 })
   }, { maxDiffChars: 8 })

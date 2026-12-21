@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentHost, pr, repo, response, sha } from '../helpers/agent-host.mjs'
+import { agentHost, issue as target, pr, repo, repository, repositoryPath, response, sha } from '../helpers/agent-host.mjs'
 
 const update = '2026-12-21T15:01:32Z'
-const issue = { number: 128, updated_at: update, repository_url: 'https://api.github.com/repos/' + repo }
+const issue = { ...target, updated_at: update }
 const url = 'https://github.invalid/' + repo
 
 test('GitHub issue actions keep Markdown whitespace, clear fields explicitly and report ignored assignments', async t => {
   const host = agentHost(t, ({ path }) => {
+    if (path === repositoryPath) return response({ ...repository, full_name: repo.toUpperCase() })
     if (path.endsWith('/comments')) return response({ id: 33, html_url: url + '/issues/128#issuecomment-33' })
     if (path.includes('/labels')) return response([{ name: 'UI' }])
     return response({ ...issue, state: 'open', labels: [{ name: 'UI' }], assignees: [], html_url: url + '/issues/128' })
@@ -92,8 +93,43 @@ test('a transferred review thread cannot be resolved after approval', async t =>
   assert.ok(host.reads().every(read => JSON.parse(read.input).query.startsWith('query')))
 })
 
+test('repository-level writes verify the canonical destination once after each grant and fail closed', async t => {
+  let metadata
+  const host = agentHost(t, ({ path }) => path === repositoryPath ? metadata : response({ object: { sha } }))
+  for (const [name, args] of [
+    ['bgh_issue_create', { title: 'Example' }],
+    ['bgh_pr_create', { title: 'Example', base: 'main', head: 'feature' }],
+    ['bgh_pr_create', { title: 'Example', head: 'feature' }],
+    ['bgh_push_files', { branch: 'main', message: 'Change', files: [{ path: 'test', content: 'text' }] }],
+    ['bgh_workflow', { action: 'rerun', runId: 1 }],
+    ['bgh_workflow', { action: 'dispatch', workflow: 'ci.yml', ref: 'main' }],
+  ]) {
+    for (const [reply, code] of [
+      [response({ ...repository, full_name: 'elsewhere/archive' }), 'conflict'],
+      [response({}), 'conflict'], [response({ full_name: [repo] }), 'conflict'],
+      [{ code: 1, stderr: 'HTTP 403' }, 'forbidden'],
+    ]) {
+      metadata = response(repository)
+      const call = host.execution(name, { repo, ...args })
+      assert.equal((await host.ask(call)).kind, 'ask', name)
+      const before = host.reads().length
+      metadata = reply
+      const result = await host.run(call)
+      assert.equal(result.code, code, name)
+      assert.doesNotMatch(result.guidance, /may have been applied/u)
+      assert.deepEqual(host.reads().slice(before).map(call => call.args[1]), [repositoryPath])
+      assert.equal((await host.run(call)).code, 'approval-required')
+    }
+  }
+  metadata = response({ ...repository, full_name: 'elsewhere/archive' })
+  const pr = host.execution('bgh_pr_create', { repo, title: 'Example', head: 'feature' })
+  assert.equal((await host.ask(pr)).kind, 'deny')
+  assert.equal(host.writes().length, 0)
+})
+
 test('failed operations never retry partial writes or claim success on lost responses', async t => {
   const host = agentHost(t, ({ path }) => {
+    if (path === repositoryPath) return response(repository)
     if (path.endsWith('/comments')) return { code: 1, stderr: 'network error' }
     if (path.endsWith('/issues')) return response({})
     return response(issue)
@@ -107,13 +143,15 @@ test('failed operations never retry partial writes or claim success on lost resp
 
 test('PR creation resolves the actual default base for approval and preserves the supplied head and draft', async t => {
   const host = agentHost(t, ({ method }) => response(method === 'GET'
-    ? { default_branch: 'stable' }
+    ? { ...repository, default_branch: 'stable' }
     : { number: 131, draft: true, html_url: url + '/pull/131' }))
   const call = host.execution('bgh_pr_create', { repo, title: 'Feature', head: 'fork:topic', draft: true })
   const decision = await host.ask(call)
   assert.match(decision.reason, /fork:topic → stable.*draft true.*Feature/u)
   assert.equal(host.writes().length, 0)
+  assert.equal(host.reads().length, 1)
   assert.equal((await host.run(call)).draft, true)
+  assert.deepEqual(host.reads().map(call => call.args[1]), [repositoryPath, repositoryPath, repositoryPath + '/pulls'])
   assert.deepEqual(JSON.parse(host.writes()[0].input), { title: 'Feature', head: 'fork:topic', base: 'stable', draft: true })
 })
 
@@ -161,6 +199,7 @@ test('one review sends all inline ranges with GitHub field names and binds the i
 test('file commits preserve executable mode and the entire base tree before a non-forced branch advance', async t => {
   const beforeTree = 'b'.repeat(40), nextTree = 'c'.repeat(40), commit = 'd'.repeat(40)
   const host = agentHost(t, ({ path, method }) => {
+    if (path === repositoryPath) return response(repository)
     if (path.includes('/git/ref/')) return response({ object: { sha } })
     if (path.endsWith('/commits/' + sha)) return response({ tree: { sha: beforeTree } })
     if (path.includes('/trees/') && method === 'GET') return response({ truncated: false, tree: [
@@ -176,6 +215,7 @@ test('file commits preserve executable mode and the entire base tree before a no
     files: [{ path: 'test.sh', content: '#!/bin/sh\n' }, { path: 'obsolete', delete: true }],
   })
   assert.equal(result.commit, commit)
+  assert.equal(host.reads().filter(call => call.args[1] === repositoryPath).length, 1)
   const [tree, created, ref] = host.writes()
   assert.deepEqual(JSON.parse(tree.input), { base_tree: beforeTree, tree: [
     { path: 'test.sh', mode: '100755', type: 'blob', content: '#!/bin/sh\n' },
@@ -188,6 +228,7 @@ test('file commits preserve executable mode and the entire base tree before a no
 
 test('branch creation requires an explicit missing-ref response and happens only after preparing the commit', async t => {
   const host = agentHost(t, ({ path, method }) => {
+    if (path === repositoryPath) return response(repository)
     if (path.endsWith('/heads/feature')) return { code: 1, stderr: 'HTTP 404' }
     if (path.endsWith('/heads/main')) return response({ object: { sha } })
     if (path.endsWith('/commits/' + sha)) return response({ tree: { sha } })

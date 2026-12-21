@@ -3,11 +3,16 @@ import type { ToolDefinitionLike, ToolErrorValue } from '../types.js'
 import { GhError, redact } from '../gh.js'
 import { isMutatingCall, takePreparedWrite, writeDenied } from '../approval.js'
 import { boundedResult, cap, err, invalidArguments, withLifetime, type ToolRuntime } from './shared.js'
+import { readRepositoryTarget } from './targets.js'
 import { accountTool, commitTool, fileTool, repoTool, searchTool, treeTool } from './repos.js'
 import { issueCreateTool, issueTool, issueUpdateTool, prCommentTool, prCreateTool, prMergeTool, prReviewTool, prTool, prUpdateTool } from './pulls.js'
 import { apiTool, checksTool, gitPushTool, pushFilesTool, workflowTool } from './write.js'
 
 export { MIXED_TOOLS, WRITE_TOOLS } from '../approval.js'
+
+// Existing issues, PRs and threads verify their own repository in the item read.
+// These actions have no such item, so verify the canonical name once after approval.
+const repositoryWrites = new Set(['bgh_issue_create', 'bgh_pr_create', 'bgh_push_files', 'bgh_workflow'])
 
 const guidance: Record<string, string> = {
   'gh-missing': 'Install GitHub CLI and restart DSH.',
@@ -34,21 +39,32 @@ function guarded(runtime: ToolRuntime, tool: ToolDefinitionLike): ToolDefinition
       const malformed = invalidArguments(tool.parameters, args)
       if (malformed) return err('bad-args', malformed)
       const write = isMutatingCall(tool.name, args)
+      let dispatched = false
+      let call = exec
       try {
-        const call = withLifetime(runtime, exec)
+        call = withLifetime(runtime, exec)
         let validated = args
         if (write) {
           const denied = writeDenied(runtime.config, tool.name)
           if (denied) return err(runtime.config.readOnly ? 'read-only' : 'action-disabled', denied)
           const prepared = takePreparedWrite(runtime, exec, tool.name, args)
           if (!prepared) return err('approval-required', 'A fresh DSH approval is required for this exact action.')
+          // The approval scope can be torn down while the CLI is still rechecking
+          // a destination. Cancel the outstanding read and every dependent write.
+          call = { ...call, signal: AbortSignal.any([call.signal, prepared.lifecycle]) }
           const identity = await runtime.store.status(call.signal, true)
           if (identity.login !== prepared.login || prepared.lifecycle.aborted) {
             return err('account-changed', 'GitHub account or session changed. Request approval again.')
           }
           validated = prepared.target
+          if (repositoryWrites.has(tool.name)) {
+            await readRepositoryTarget(String(validated.repo), {
+              host: runtime.config.host, signal: call.signal, timeoutMs: runtime.config.commandTimeoutMs,
+            })
+          }
         }
         call.signal.throwIfAborted()
+        dispatched = write
         const raw = await tool.execute(validated, call)
         const wantsDiff = (tool.name === 'bgh_pr' && Array.isArray(args.include)
           && (args.include.includes('diff') || args.include.includes('patches')))
@@ -57,10 +73,10 @@ function guarded(runtime: ToolRuntime, tool: ToolDefinitionLike): ToolDefinition
         const budget = write ? 128_000 : runtime.config.maxReadChars + (wantsDiff ? runtime.config.maxDiffChars : 0)
         return boundedResult(raw, budget)
       } catch (error) {
-        if (exec.signal.aborted || runtime.lifetime?.aborted) {
-          return err('cancelled', 'GitHub operation cancelled.', write ? 'Check remote state before retrying.' : undefined)
+        if (call.signal.aborted || runtime.lifetime?.aborted) {
+          return err('cancelled', 'GitHub operation cancelled.', dispatched ? 'Check remote state before retrying.' : undefined)
         }
-        return failure(error, write)
+        return failure(error, dispatched)
       }
     },
   }

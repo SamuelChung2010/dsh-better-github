@@ -1,6 +1,6 @@
 /** Issue and pull-request tools. Inputs to writes already include their approved targets. */
 import { ghApi, ghFailure, ghGraphql, ghJson, runGh, webBase } from '../gh.js';
-import { readTarget, verifyThreadTarget } from './targets.js';
+import { canMerge, readTarget, verifyThreadTarget } from './targets.js';
 import { OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters, repoField, resolveRepo, requireAuth, } from './shared.js';
 const textField = { type: 'string' };
 const numberField = { type: 'integer' };
@@ -148,6 +148,10 @@ export function prTool(runtime) {
             const include = new Set((args.include ?? []));
             const page = pagination(args);
             const pr = await ghJson(['pr', 'view', String(number), '-R', repo, '--json', PR_FIELDS], opts);
+            const expected = webBase(opts.host) + '/' + repo + '/pull/' + number;
+            if (pr?.number !== number || typeof pr.url !== 'string' || pr.url.toLowerCase() !== expected.toLowerCase()) {
+                return err('conflict', 'Could not verify the repository or pull request number. Reopen the intended target.');
+            }
             const result = { status: 'ok', repo, pullRequest: snapshot(pr) };
             const next = [];
             if (include.has('checks')) {
@@ -229,11 +233,9 @@ export function issueTool(runtime) {
             const number = optionalInt(args, 'number', 0, Number.MAX_SAFE_INTEGER);
             if (!number)
                 return err('bad-args', 'Provide an issue number or use action=list.');
-            const item = await ghApi('repos/' + repo + '/issues/' + number, opts);
-            if (item.pull_request)
-                return err('not-issue', 'This item is a pull request. Use bgh_pr.');
+            const item = await readTarget('issue', { repo, number }, opts);
             const issue = {
-                number, title: item.title, state: item.state, author: item.user?.login, body: cap(item.body ?? '', runtime.config.maxReadChars),
+                number: item.number, title: item.title, state: item.state, author: item.user?.login, body: cap(item.body ?? '', runtime.config.maxReadChars),
                 labels: (item.labels ?? []).map(label => label.name), assignees: (item.assignees ?? []).map(user => user.login),
                 url: item.html_url, createdAt: item.created_at, updatedAt: item.updated_at, commentCount: item.comments,
             };
@@ -458,7 +460,7 @@ export function prMergeTool(runtime) {
             const { repo, number, headSha, base } = args;
             const path = 'repos/' + String(repo) + '/pulls/' + String(number);
             const pr = await readTarget('pr', args, opts);
-            if (pr.head?.sha !== headSha || pr.base?.ref !== base || pr.state !== 'open' || pr.merged || pr.draft || pr.mergeable === false) {
+            if (pr.head?.sha !== headSha || pr.base?.ref !== base || !canMerge(pr)) {
                 return err('conflict', 'The PR changed or is no longer mergeable. Review it again before merging.');
             }
             const method = args.method ?? 'squash';

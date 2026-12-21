@@ -36,7 +36,8 @@ function request(body, options = {}) {
 
 /** Exercise the actual route, account cache, API translation and CLI serialization. Only spawn is stubbed. */
 function mount(t, {
-  config = {}, auth = () => signedIn('lin'), read = path => response(path.endsWith('/43') ? pullData : issueData),
+  config = {}, auth = () => signedIn('lin'), read = path => response(path === 'repos/' + repo ? { full_name: repo }
+    : path.endsWith('/43') ? pullData : issueData),
   write = () => response({ number: 100 }), workspacePath = () => undefined,
 } = {}) {
   const calls = mockGh(t, (args, input) => {
@@ -216,6 +217,14 @@ test('checks expiration again after the final account check', async t => {
   const preview = await prepare(draft)
   next = preview.expires
   assert.deepEqual(await confirm(preview.ticket), failure('expired'))
+  assert.equal(writes().length, 0)
+})
+
+test('creating an issue or PR rejects a redirected repository before publishing', async t => {
+  const { prepare, confirm, writes } = mount(t, { read: () => response({ full_name: 'elsewhere/archive' }) })
+  for (const mutation of [draft, pull]) {
+    assert.deepEqual(await confirm((await prepare(mutation)).ticket), failure('conflict'))
+  }
   assert.equal(writes().length, 0)
 })
 

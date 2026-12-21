@@ -102,8 +102,9 @@ test('installed DSH registry and execution pipeline enforce native one-shot appr
   // Import by the official public names. Only the raw JSON Schema check is an internal export.
   const { ToolEntries, ToolExecutionPipeline } = await import('probe:pipeline')
   const assertObjectJsonSchema = (await import(shared))[check]
-  const { agentHost, repo, response } = await import('../helpers/agent-host.mjs')
-  const host = agentHost(t, () => response({ number: 1, state: 'open', html_url: 'https://github.invalid/' + repo + '/issues/1' }))
+  const { agentHost, repo, repository, repositoryPath, response } = await import('../helpers/agent-host.mjs')
+  const host = agentHost(t, ({ path }) => response(path === repositoryPath
+    ? repository : { number: 1, state: 'open', html_url: 'https://github.invalid/' + repo + '/issues/1' }))
   const registry = new ToolEntries('DSH Better GitHub compatibility check')
   const remove = Object.values(host.tools).map(definition => {
     assertObjectJsonSchema(definition.parameters)
@@ -153,11 +154,12 @@ test('installed DSH registry and execution pipeline enforce native one-shot appr
     } else {
       assert.equal(prep.kind, 'post-result', JSON.stringify(prep.result))
       assert.equal(prep.result.isError, true)
+      assert.equal(host.reads().length, 0)
       assert.equal(host.writes().length, 0)
     }
   }
   assert.equal(prompts, 4)
-  assert.equal(host.reads().length, 1)
+  assert.deepEqual(host.reads().map(call => call.args[1]), [repositoryPath, repositoryPath + '/issues'])
   assert.ok(host.calls.every(call => !Object.keys(call.options.env).some(key => /^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/iu.test(key))))
   t.diagnostic('DSH ' + tested.version + ' · 20 schemas · 4 non-grants · 1 simulated write')
 })

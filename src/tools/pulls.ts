@@ -1,7 +1,7 @@
 /** Issue and pull-request tools. Inputs to writes already include their approved targets. */
 import { ghApi, ghFailure, ghGraphql, ghJson, runGh, webBase, type GhOptions } from '../gh.js'
 import type { ToolDefinitionLike, ToolErrorValue } from '../types.js'
-import { readTarget, verifyThreadTarget } from './targets.js'
+import { canMerge, readTarget, verifyThreadTarget } from './targets.js'
 import {
   OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters,
   repoField, resolveRepo, requireAuth, type ToolRuntime,
@@ -209,6 +209,10 @@ export function prTool(runtime: ToolRuntime): ToolDefinitionLike {
       const include = new Set((args.include ?? []) as string[])
       const page = pagination(args)
       const pr = await ghJson<PrView>(['pr', 'view', String(number), '-R', repo, '--json', PR_FIELDS], opts)
+      const expected = webBase(opts.host) + '/' + repo + '/pull/' + number
+      if (pr?.number !== number || typeof pr.url !== 'string' || pr.url.toLowerCase() !== expected.toLowerCase()) {
+        return err('conflict', 'Could not verify the repository or pull request number. Reopen the intended target.')
+      }
       const result: Args = { status: 'ok', repo, pullRequest: snapshot(pr) }
       const next: string[] = []
       if (include.has('checks')) {
@@ -279,14 +283,13 @@ export function issueTool(runtime: ToolRuntime): ToolDefinitionLike {
       if (args.action === 'list') return listItems('issue', repo, args, opts)
       const number = optionalInt(args, 'number', 0, Number.MAX_SAFE_INTEGER)
       if (!number) return err('bad-args', 'Provide an issue number or use action=list.')
-      const item = await ghApi<{
-        pull_request?: unknown; number: number; title: string; state: string; body?: string
+      const item = await readTarget<{
+        title: string; body?: string
         user?: { login: string }; labels: Array<{ name: string }>; assignees: Array<{ login: string }>
-        html_url: string; created_at: string; updated_at: string; comments: number
-      }>('repos/' + repo + '/issues/' + number, opts)
-      if (item.pull_request) return err('not-issue', 'This item is a pull request. Use bgh_pr.')
+        html_url: string; created_at: string; comments: number
+      }>('issue', { repo, number }, opts)
       const issue = {
-        number, title: item.title, state: item.state, author: item.user?.login, body: cap(item.body ?? '', runtime.config.maxReadChars),
+        number: item.number, title: item.title, state: item.state, author: item.user?.login, body: cap(item.body ?? '', runtime.config.maxReadChars),
         labels: (item.labels ?? []).map(label => label.name), assignees: (item.assignees ?? []).map(user => user.login),
         url: item.html_url, createdAt: item.created_at, updatedAt: item.updated_at, commentCount: item.comments,
       }
@@ -529,7 +532,7 @@ export function prMergeTool(runtime: ToolRuntime): ToolDefinitionLike {
       const { repo, number, headSha, base } = args
       const path = 'repos/' + String(repo) + '/pulls/' + String(number)
       const pr = await readTarget('pr', args, opts)
-      if (pr.head?.sha !== headSha || pr.base?.ref !== base || pr.state !== 'open' || pr.merged || pr.draft || pr.mergeable === false) {
+      if (pr.head?.sha !== headSha || pr.base?.ref !== base || !canMerge(pr)) {
         return err('conflict', 'The PR changed or is no longer mergeable. Review it again before merging.')
       }
       const method = args.method ?? 'squash'

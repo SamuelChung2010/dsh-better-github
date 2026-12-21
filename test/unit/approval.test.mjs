@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { actionAllowed, approvalReason, isMutatingCall } from '../../dist/approval.js'
 import { resolveConfig } from '../../dist/config.js'
-import { agentHost, pr, repo, response, sha } from '../helpers/agent-host.mjs'
+import { agentHost, pr, repo, repository, repositoryPath, response, sha } from '../helpers/agent-host.mjs'
 
 test('read-only and explicit action allowlists are enforced at policy and execution', async t => {
   assert.equal(actionAllowed(resolveConfig(), 'pr.merge'), true)
@@ -49,7 +49,8 @@ test('pre-execute leaves upstream gh_* and read calls alone, preserves downstrea
 })
 
 test('the native gate localizes clear action, account, destination and changed fields before dispatch', async t => {
-  const host = agentHost(t, () => response({ number: 128, html_url: 'https://github.com/' + repo + '/issues/128' }))
+  const host = agentHost(t, ({ path }) => response(path === repositoryPath
+    ? repository : { number: 128, html_url: 'https://github.com/' + repo + '/issues/128' }))
   const call = host.execution('bgh_issue_create', { repo, title: 'UI feedback', body: 'fix\nnotes', labels: ['bug'], assignees: ['octocat'] })
   const decision = await host.ask(call)
   assert.equal(decision.kind, 'ask')
@@ -57,10 +58,11 @@ test('the native gate localizes clear action, account, destination and changed f
   assert.ok(decision.reason.includes('fix\\nnotes'))
   assert.match(decision.displayReason.zh, /创建议题.*设置负责人/u)
   assert.equal(decision.displayReason.en, decision.reason)
-  assert.equal(host.writes().length, 0)
+  assert.equal(host.reads().length, 0)
   const result = await host.run(call)
   assert.equal(result.status, 'ok')
   assert.equal(result.number, 128)
+  assert.deepEqual(host.reads().map(call => call.args[1]), [repositoryPath, repositoryPath + '/issues'])
   assert.equal(host.writes().length, 1)
   assert.equal((await host.run(call)).code, 'approval-required')
   assert.equal(host.writes().length, 1)
@@ -111,7 +113,7 @@ test('absent Agent, malformed arguments and blocked actions cannot trigger a wri
 })
 
 test('workflow reads never prompt. Rerun and dispatch specify the exact run, workflow and ref', async t => {
-  const host = agentHost(t)
+  const host = agentHost(t, ({ path }) => response(path === repositoryPath ? repository : {}))
   for (const action of ['list-workflows', 'list-runs', 'view-run', 'logs']) {
     assert.equal(isMutatingCall('bgh_workflow', { action }), false)
     assert.equal((await host.ask(host.execution('bgh_workflow', { action }))).kind, 'allow')
@@ -126,6 +128,7 @@ test('workflow reads never prompt. Rerun and dispatch specify the exact run, wor
     'repos/' + repo + '/actions/runs/2026/rerun-failed-jobs', 'repos/' + repo + '/actions/workflows/ci.yml/dispatches',
   ])
   assert.deepEqual(JSON.parse(host.writes()[1].input), { ref: 'release/next' })
+  assert.equal(host.reads().filter(call => call.args[1] === repositoryPath).length, 2)
 })
 
 test('issue updates and PR comments cannot use the wrong GitHub object type', async t => {
@@ -176,6 +179,25 @@ test('global GraphQL thread ids must resolve to the approved repository and pull
   assert.equal((await host.ask(exec)).kind, 'deny')
   assert.equal(host.reads().length, 1)
   assert.match(JSON.parse(host.reads()[0].input).query, /^query/u)
+})
+
+test('known GitHub merge blockers stop both preflight and dispatch despite mergeable=true', async t => {
+  let current
+  const host = agentHost(t, () => response(current))
+  const args = { repo, number: pr.number, expectedHeadSha: sha }
+  for (const mergeable_state of ['blocked', 'dirty', 'behind', 'draft']) {
+    const blocked = { ...pr, mergeable: true, mergeable_state }
+    current = blocked
+    const denied = await host.ask(host.execution('bgh_pr_merge', args))
+    assert.equal(denied.kind, 'deny', mergeable_state)
+    assert.match(denied.reason, /Merge blocked/u)
+    current = { ...pr, mergeable: true, mergeable_state: 'clean' }
+    const pending = host.execution('bgh_pr_merge', args)
+    assert.equal((await host.ask(pending)).kind, 'ask')
+    current = blocked
+    assert.equal((await host.run(pending)).code, 'conflict', mergeable_state)
+  }
+  assert.equal(host.writes().length, 0)
 })
 
 test('previews identify file deletions, encoding, size, fingerprints and force leases and redact token-shaped text', () => {
@@ -254,4 +276,17 @@ test('aborting the runtime stops active gh readers and prevents later dispatch',
   assert.equal((await read).code, 'cancelled')
   assert.equal(host.reads()[0].killed, true)
   assert.equal((await host.read('bgh_account', {})).code, 'cancelled')
+})
+
+test('unloading the approval gate cancels a destination check without sending the dependent write', async t => {
+  const host = agentHost(t, ({ path }) => {
+    if (path === repositoryPath) host.dispose()
+    return response(repository)
+  })
+  const result = await host.approved('bgh_issue_create', { repo, title: 'Pending' })
+  assert.equal(result.code, 'cancelled')
+  assert.equal(result.guidance, undefined)
+  assert.equal(host.reads().length, 1)
+  assert.equal(host.reads()[0].killed, true)
+  assert.equal(host.writes().length, 0)
 })
