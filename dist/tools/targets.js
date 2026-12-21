@@ -14,21 +14,27 @@ export function canMerge(pr) {
     return pr.state === 'open' && !pr.merged && !pr.draft && pr.mergeable !== false
         && typeof status === 'string' && !['blocked', 'dirty', 'behind', 'draft'].includes(status.toLowerCase());
 }
-export async function readTarget(kind, args, opts) {
-    const repo = String(args.repo);
-    const path = 'repos/' + repo + (kind === 'pr' ? '/pulls/' : '/issues/') + String(args.number);
-    const data = await ghApi(path, opts);
-    const expected = (apiBase(opts.host ?? 'github.com') + '/repos/' + repo).toLowerCase();
+/** Match the complete REST origin and path, including the GHES API prefix. */
+export function matchesRepository(url, repo, host = 'github.com') {
+    return typeof url === 'string' && url.toLowerCase() === (apiBase(host) + '/repos/' + repo).toLowerCase();
+}
+export function matchesTarget(data, kind, repo, host) {
     // PRs are addressable via the Issues API. Only the actual Pulls API shape
     // verifies a PR, and redirects must not change repository or object identity.
-    const sameRepository = typeof data?.repository_url === 'string' && data.repository_url.toLowerCase() === expected;
+    const sameRepository = matchesRepository(data?.repository_url, repo, host);
     const baseRepo = data?.base?.repo?.full_name;
     const matchingKind = kind === 'pr'
         ? !!data?.head && typeof data.head === 'object' && !Array.isArray(data.head)
             && typeof baseRepo === 'string' && baseRepo.toLowerCase() === repo.toLowerCase()
             && (data.repository_url === undefined || sameRepository)
         : sameRepository && !data?.head && !data?.base;
-    if (!matchingKind || data?.pull_request != null || data?.number !== args.number
+    return matchingKind && data?.pull_request == null;
+}
+export async function readTarget(kind, args, opts) {
+    const repo = String(args.repo);
+    const path = 'repos/' + repo + (kind === 'pr' ? '/pulls/' : '/issues/') + String(args.number);
+    const data = await ghApi(path, opts);
+    if (!matchesTarget(data, kind, repo, opts.host) || data?.number !== args.number
         || (args.nodeId !== undefined && args.nodeId !== data.node_id)) {
         throw new GhError('conflict', 'The repository, item number or issue/PR type changed. Reopen the intended target.');
     }

@@ -11,8 +11,8 @@ export declare class AuthStore {
     private readonly config;
     constructor(_ctx: unknown, config: ResolvedConfig);
     resolve(signal?: AbortSignal): Promise<ResolvedAuth | null>;
-    /** Share concurrent probes. Only cancel the process when its last caller leaves. */
-    status(signal?: AbortSignal, refresh?: boolean): Promise<AuthStatus>;
+    /** Live reads share an in-flight check, confirmation always starts one after approval. */
+    status(signal?: AbortSignal, refresh?: boolean | 'live'): Promise<AuthStatus>;
     invalidate(): void;
     dispose(): void;
 }

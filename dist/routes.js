@@ -87,7 +87,7 @@ export function panelRoute({ config, store, workspacePath }) {
             failure('validation');
         const path = (workspaceId ? workspacePath(workspaceId) : undefined) || config.workspaceDir;
         const [account, checkout] = await Promise.all([
-            store.status(signal, refresh === true),
+            store.status(signal, refresh === true ? true : 'live'),
             path ? readWorkspace(path, signal, config.host) : undefined,
         ]);
         const { repo = null, branch = null, remote = null } = checkout ?? {};
@@ -109,7 +109,9 @@ export function panelRoute({ config, store, workspacePath }) {
         }
         if (!login || !isLogin(login))
             failure('not-connected');
-        const current = await store.status(signal);
+        // The OS login may have changed in another terminal. Never project fresh
+        // repository data or prepare a change under a cached account name.
+        const current = await store.status(signal, data.op === 'confirm' ? false : 'live');
         if (!current.login)
             failure('not-connected');
         if (current.login !== login)

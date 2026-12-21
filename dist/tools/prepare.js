@@ -2,8 +2,8 @@
 import { GhError, ghApi, isLogin, redact } from '../gh.js';
 import { isBranch, preparePush, readWorkspace } from '../git.js';
 import { isRepoPath, optionalString, resolveRepo } from './shared.js';
-import { parseReviewComments } from './pulls.js';
-import { canMerge, readRepositoryTarget, readTarget, verifyThreadTarget } from './targets.js';
+import { parseReviewComments, readRevision } from './pulls.js';
+import { readRepositoryTarget, readTarget, verifyThreadTarget } from './targets.js';
 export class InvalidWrite extends Error {
 }
 function check(ok, reason) {
@@ -43,7 +43,7 @@ function validateReview(args) {
         throw new InvalidWrite(parsed.error.message);
     const body = optionalString(args, 'body');
     if (args.action === 'resolve-thread' || args.action === 'unresolve-thread') {
-        check(optionalString(args, 'threadId') && !body && !parsed.comments.length && !args.expectedHeadSha, 'Thread actions need only a threadId.');
+        check(optionalString(args, 'threadId') && !body && !parsed.comments.length && !args.expectedHeadSha && !args.expectedBase, 'Thread actions need only a threadId.');
         return;
     }
     check(args.threadId === undefined, 'Only thread actions accept threadId.');
@@ -101,7 +101,7 @@ function validateWrite(name, args) {
     if (name === 'bgh_workflow')
         validateWorkflow(args);
 }
-export async function prepareWrite(runtime, exec, name, args) {
+export async function prepareWrite(runtime, exec, name, args, login) {
     validateWrite(name, args);
     const opts = { host: runtime.config.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs };
     if (name === 'bgh_git_push') {
@@ -155,23 +155,20 @@ export async function prepareWrite(runtime, exec, name, args) {
             await verifyThreadTarget(target, opts);
             return target;
         }
+        if (name === 'bgh_pr_merge' || name === 'bgh_pr_review') {
+            const revision = await readRevision(target, opts, name === 'bgh_pr_merge');
+            check(args.expectedHeadSha === undefined || args.expectedHeadSha === revision.headSha, 'The reviewed commit changed. Review the latest head first.');
+            check(args.expectedBase === undefined || args.expectedBase === revision.base, 'The target branch changed. Review the latest comparison first.');
+            if (args.action === 'approve' || args.action === 'request-changes') {
+                check(revision.author !== login.toLowerCase(), 'Authors cannot approve or request changes on their own PR. Use a comment instead.');
+            }
+            return { ...target, ...revision };
+        }
         const pr = await readTarget('pr', target, opts);
         target.nodeId = pr.node_id;
         if (name === 'bgh_pr_update') {
             check(args.expectedUpdatedAt === undefined || args.expectedUpdatedAt === pr.updated_at, 'Read the updated pull request before editing it.');
             target.updatedAt = pr.updated_at;
-        }
-        if (name === 'bgh_pr_merge' || name === 'bgh_pr_review') {
-            check(pr.head?.sha && /^[a-f0-9]{40}$/u.test(pr.head.sha), 'Could not pin the pull request head.');
-            check(args.expectedHeadSha === undefined || args.expectedHeadSha === pr.head.sha, 'The reviewed commit changed. Review the latest head first.');
-            target.headSha = pr.head.sha;
-            if (name === 'bgh_pr_merge') {
-                check(canMerge(pr), 'Merge blocked. Check the PR state, branch rules, reviews and checks.');
-                check(pr.base?.ref && isBranch(pr.base.ref), 'Could not pin the pull request base branch.');
-                target.base = pr.base.ref;
-                if (pr.head.ref && isBranch(pr.head.ref))
-                    target.head = pr.head.ref;
-            }
         }
         if (args.draft !== undefined)
             check(pr.node_id, 'Could not resolve the pull request node.');

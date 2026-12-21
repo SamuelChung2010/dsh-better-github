@@ -12,7 +12,7 @@ const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
 const output = resolve(root, '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { browse, writes: editAndPublish, appearance, states, session, approvals, performance: performanceChecks, lifecycle }
+const scenarios = { browse, writes: editAndPublish, appearance, states, recovery, session, approvals, performance: performanceChecks, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('session') || include('approvals') ? await createModel() : undefined
@@ -248,6 +248,8 @@ async function editAndPublish() {
   await page.waitForFunction(() => [...document.querySelectorAll('[role=dialog] input')].some(e => e.value === 'main'))
   assert.equal(await field('来源分支').inputValue(), 'feat/session-search')
   assert.equal(await field('目标分支').inputValue(), 'main')
+  // The detected branch is already the source of the open #132.
+  await field('来源分支').fill('fix/focus-return')
   await text('创建为草稿', dialog()).click()
   await capture('pull-editor')
   await confirm(/草稿/u)
@@ -380,6 +382,60 @@ async function states() {
   assert.equal(await patches.locator('pre').count(), 1)
   await fits()
   assert.equal(await writes(), 0)
+}
+
+async function recovery() {
+  await open()
+  await launch()
+  await item(128).waitFor()
+  // The CLI has been switched outside DSH since the panel loaded.
+  await h.fake.reset('switched')
+  await button('拉取请求').click()
+  await text(/登录账号已改变/u).waitFor()
+  await button('重试', panel()).click()
+  await button(/GitHub 账号 · mira/u).waitFor()
+  await item(128).waitFor()
+  await h.fake.reset()
+  await button('刷新', panel()).click()
+  await button(/GitHub 账号 · lin/u).waitFor()
+  await item(128).waitFor()
+  await button('新建议题').click()
+  const code = 'if (![a, b].includes(x)) return'
+  const imageSyntax = '![image](https://images.example.invalid/blocked-image.png)'
+  const body = ['!![external](https://images.example.invalid/blocked-image.png)', '', '```js', code, imageSyntax, '```', '',
+    '![reference][one]', '[one]: https://images.example.invalid/blocked-image.png'].join('\n')
+  const title = '确认响应丢失后检查提交结果'
+  const requested = []
+  page.on('request', request => { if (request.url().includes('blocked-image.png')) requested.push(true) })
+  await field('标题').fill(title)
+  await field('描述').fill(body)
+  await text('预览', dialog()).click()
+  const preview = dialog().locator('.bgh-editor-preview')
+  await preview.getByText(/includes/u).first().waitFor()
+  assert.ok((await preview.innerText()).includes(code))
+  assert.ok((await preview.innerText()).includes(imageSyntax))
+  assert.equal(await preview.locator('img').count(), 0)
+  assert.deepEqual(requested, [])
+  await button('预览操作', dialog()).click()
+  const operation = '**/api/dsh-better-github'
+  await page.route(operation, async route => {
+    if (route.request().postDataJSON().data.op !== 'confirm') return route.fallback()
+    // Deliver exactly one write to Fake gh and lose only the response.
+    const res = await route.fetch()
+    assert.equal((await res.json()).ok, true)
+    await route.abort('connectionreset')
+  })
+  await button('确认操作', dialog()).click()
+  await text(/未能确认写入结果/u, dialog()).waitFor()
+  await page.unroute(operation)
+  assert.equal(await field('描述').inputValue(), body)
+  assert.equal(await button('确认操作').count(), 0)
+  assert.equal(await button('预览操作').count(), 0)
+  await button('复制草稿').waitFor()
+  await button('关闭并刷新').click()
+  await button('放弃编辑').click()
+  await text(title, panel()).waitFor()
+  assert.equal(await writes(), 1)
 }
 
 async function session() {

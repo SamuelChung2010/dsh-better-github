@@ -12,8 +12,8 @@ export declare function login(data: Row): string;
 export declare function entry(data: Row, target: {
     repo: string;
     kind: Kind;
-}, detail?: boolean): Entry;
-export declare function detail(data: Row, target: Target): Detail;
+}, host?: string, detail?: boolean): Entry;
+export declare function detail(data: Row, target: Target, host?: string): Detail;
 export declare function note(data: Row): Note;
 export declare function change(data: Row): Change;
 export declare function check(data: Row): Check;

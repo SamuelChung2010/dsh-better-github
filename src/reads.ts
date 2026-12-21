@@ -145,11 +145,11 @@ export async function readGitHub(
         q: issueQuery(request), sort: request.sort, order: 'desc',
         per_page: String(SEARCH_SIZE), page: String(request.page),
       })
-      return searchResults(await get('search/issues?' + params), request.page, data => entry(data, request))
+      return searchResults(await get('search/issues?' + params), request.page, data => entry(data, request, opts.host))
     }
     case 'detail': {
       const path = repoPath + (request.kind === 'issue' ? '/issues/' : '/pulls/') + request.number
-      return detail(row(await get(path)), request)
+      return detail(row(await get(path)), request, opts.host)
     }
     case 'notes': {
       const path = request.section === 'comments' ? repoPath + '/issues/' + request.number + '/comments'

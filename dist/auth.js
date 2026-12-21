@@ -83,11 +83,11 @@ export class AuthStore {
         const { login, source, scopes } = await this.status(signal);
         return login && source ? { record: { host: this.config.host, login, scopes }, source } : null;
     }
-    /** Share concurrent probes. Only cancel the process when its last caller leaves. */
+    /** Live reads share an in-flight check, confirmation always starts one after approval. */
     async status(signal, refresh = false) {
         if (this.#disposed || signal?.aborted)
             throw cancelled();
-        if (refresh) {
+        if (refresh === true) {
             // A write confirmation must not trust a probe that started *before*
             // the user approved the change. Let its existing readers finish first.
             if (this.#pending)
@@ -96,7 +96,7 @@ export class AuthStore {
                 throw cancelled();
             this.#cache = undefined;
         }
-        if (this.#cache && this.#cache.expires > Date.now())
+        if (!refresh && this.#cache && this.#cache.expires > Date.now())
             return copy(this.#cache.value);
         return this.#subscribe(this.#pending ??= this.#start(), signal);
     }

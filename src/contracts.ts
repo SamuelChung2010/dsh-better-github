@@ -127,7 +127,7 @@ export type Mutation =
   | (Target & { type: 'edit'; updatedAt: string; title?: string; body?: string } & Assignments)
   | (Target & { type: 'state'; updatedAt: string; state: 'open' | 'closed' })
   | (Target & { type: 'comment'; body: string })
-  | (Target & { type: 'review'; kind: 'pr'; sha: string; event: ReviewEvent; body: string })
+  | (Target & { type: 'review'; kind: 'pr'; sha: string; base: string; event: ReviewEvent; body: string })
   | (Target & { type: 'merge'; kind: 'pr'; sha: string; base: string; method: MergeMethod })
 
 export type WriteAction = 'issue.create' | 'issue.update' | 'pr.create' | 'pr.update' | 'pr.comment' | 'pr.review' | 'pr.merge'

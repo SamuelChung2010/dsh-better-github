@@ -2,6 +2,8 @@
 import type { Change, Check, Detail, Entry, Kind, Note, Repository, Target } from './contracts.js'
 import { GhError, isLogin, isRepository, redact } from './gh.js'
 
+import { matchesRepository, matchesTarget } from './tools/targets.js'
+
 type Row = Record<string, unknown>
 
 export function malformed(): never {
@@ -60,23 +62,18 @@ function author(data: Row): string {
   return data.user == null ? '' : login(row(data.user))
 }
 
-function ensureRepository(value: unknown, expected: string) {
-  if (value !== undefined && text(value).toLowerCase() !== expected.toLowerCase()) {
-    throw new GhError('conflict', 'The repository changed. Select the repository again before continuing.')
-  }
+function wrongTarget(): never {
+  throw new GhError('conflict', 'The repository or item changed. Reopen the intended target.')
 }
 
 /** Search and issue responses represent PRs via a nested pull_request object. */
-export function entry(data: Row, target: { repo: string; kind: Kind }, detail = false): Entry {
+export function entry(data: Row, target: { repo: string; kind: Kind }, host?: string, detail = false): Entry {
   const pull = data.pull_request == null ? null : row(data.pull_request)
   if (!detail || target.kind === 'issue') {
     if ((target.kind === 'pr') !== Boolean(pull)) {
       throw new GhError('not-found', 'The item is not of the requested type.')
     }
-    if (data.repository_url != null) {
-      const name = /\/repos\/([^/]+\/[^/]+)$/u.exec(text(data.repository_url))?.[1]
-      ensureRepository(name ?? '', target.repo)
-    }
+    if (!detail && !matchesRepository(data.repository_url, target.repo, host)) wrongTarget()
   }
   if (data.state !== 'open' && data.state !== 'closed') malformed()
   const merged = target.kind === 'pr' && (data.merged === true || data.merged_at != null || pull?.merged_at != null)
@@ -92,15 +89,15 @@ export function entry(data: Row, target: { repo: string; kind: Kind }, detail = 
   }
 }
 
-export function detail(data: Row, target: Target): Detail {
-  const item = entry(data, target, true)
+export function detail(data: Row, target: Target, host?: string): Detail {
+  const item = entry(data, target, host, true)
+  if (!matchesTarget(data, target.kind, target.repo, host)) wrongTarget()
   if (item.number !== target.number || !Object.hasOwn(data, 'body')) malformed()
   const result: Detail = {
     ...item, ...excerpt(data.body, 65_536), createdAt: text(data.created_at),
   }
   if (target.kind === 'pr') {
     const base = row(data.base), head = row(data.head)
-    if (base.repo != null) ensureRepository(row(base.repo).full_name, target.repo)
     const sha = text(head.sha)
     if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/iu.test(sha)) malformed()
     result.pull = {
@@ -147,9 +144,10 @@ function checkLink(raw: unknown): string | undefined {
 }
 
 export function check(data: Row): Check {
-  const bucket = data.bucket
+  const state = redact(text(data.state))
+  const bucket = /^(?:NEUTRAL|SKIPPED)$/iu.test(state) ? 'skipping' : data.bucket
   const result: Check = {
-    name: redact(text(data.name)), workflow: redact(text(data.workflow ?? '')), state: redact(text(data.state)),
+    name: redact(text(data.name)), workflow: redact(text(data.workflow ?? '')), state,
     bucket: bucket === 'pass' || bucket === 'fail' || bucket === 'pending' || bucket === 'skipping' || bucket === 'cancel'
       ? bucket : 'unknown',
   }

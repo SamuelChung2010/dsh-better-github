@@ -1,5 +1,6 @@
 /** Issue and pull-request tools. Inputs to writes already include their approved targets. */
-import { ghApi, ghFailure, ghGraphql, ghJson, runGh, webBase } from '../gh.js';
+import { ghApi, GhError, ghFailure, ghGraphql, ghJson, isLogin, isRepository, runGh, webBase } from '../gh.js';
+import { isBranch } from '../git.js';
 import { canMerge, readTarget, verifyThreadTarget } from './targets.js';
 import { OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters, repoField, resolveRepo, requireAuth, } from './shared.js';
 const textField = { type: 'string' };
@@ -7,7 +8,9 @@ const numberField = { type: 'integer' };
 const listField = { type: 'array', items: textField };
 const stateField = { type: 'string', enum: ['open', 'closed'] };
 const expectedHead = { type: 'string', description: 'Optional reviewed head SHA. A changed commit prevents submission.' };
+const expectedBase = { type: 'string', description: 'Optional reviewed target branch.' };
 const expectedEdit = { type: 'string', description: 'Optional updatedAt from the item you read. Prevents stale edits.' };
+const FILES_LIMIT = 3_000;
 const listFilters = {
     action: { type: 'string', enum: ['read', 'list'] },
     author: textField, assignee: textField, label: textField, cursor: textField,
@@ -84,19 +87,24 @@ async function listItems(kind, repo, args, opts) {
     const extra = kind === 'pr' ? 'isDraft headRefName baseRefName reviewDecision' : '';
     const query = 'query($q:String!,$limit:Int!,$after:String){search(query:$q,type:ISSUE,first:$limit,after:$after){'
         + 'issueCount pageInfo{hasNextPage endCursor} nodes{... on ' + fragment + ' {'
-        + 'number title state author{login} url createdAt updatedAt labels(first:10){nodes{name}} assignees(first:10){nodes{login}} '
+        + 'number title state author{login} url createdAt updatedAt labels(first:10){nodes{name} pageInfo{hasNextPage}} '
+        + 'assignees(first:10){nodes{login} pageInfo{hasNextPage}} '
         + extra + '}}}}';
     const data = await ghGraphql(query, { q: filters.join(' '), limit: pagination(args).limit, after: args.cursor ?? null }, opts);
-    const rows = data.search.nodes.filter(node => node?.number).map(item => ({
+    const { nodes, issueCount, pageInfo } = data.search;
+    const rows = nodes.filter(node => node?.number).map(item => ({
         number: item.number, title: item.title, state: item.state, author: item.author?.login,
         url: item.url, createdAt: item.createdAt, updatedAt: item.updatedAt,
         labels: item.labels?.nodes.map(label => label.name), assignees: item.assignees?.nodes.map(user => user.login),
+        ...item.labels?.pageInfo?.hasNextPage || item.assignees?.pageInfo?.hasNextPage ? { incomplete: true } : {},
         draft: item.isDraft, head: item.headRefName, base: item.baseRefName, reviewDecision: item.reviewDecision,
     }));
+    const next = pageInfo.hasNextPage && rows.length > 0 && pageInfo.endCursor !== args.cursor ? pageInfo.endCursor : undefined;
     return {
-        status: 'ok', repo, action: 'list', count: rows.length, total: data.search.issueCount,
+        status: 'ok', repo, action: 'list', count: rows.length, total: issueCount,
+        incomplete: issueCount > 1000 || rows.length !== nodes.length || rows.some(row => row.incomplete) || (pageInfo.hasNextPage && !next),
         [kind === 'pr' ? 'pullRequests' : 'issues']: rows,
-        ...data.search.pageInfo.hasNextPage ? { nextCursor: data.search.pageInfo.endCursor } : {},
+        ...next ? { nextCursor: next } : {},
     };
 }
 async function threads(repo, number, args, opts) {
@@ -165,7 +173,10 @@ export function prTool(runtime) {
                     next.push('checks');
             }
             if (include.has('files') || include.has('patches')) {
-                const files = await ghApi('repos/' + repo + '/pulls/' + number + '/files?' + page.query, opts);
+                // The Pulls API exposes at most 3,000 files, even when changedFiles reports more.
+                const offset = (page.page - 1) * page.limit;
+                const rows = offset >= FILES_LIMIT ? [] : await ghApi('repos/' + repo + '/pulls/' + number + '/files?' + page.query, opts);
+                const files = rows.slice(0, FILES_LIMIT - offset);
                 let budget = runtime.config.maxDiffChars;
                 if (include.has('patches'))
                     result.patchesTruncated = false;
@@ -177,7 +188,10 @@ export function prTool(runtime) {
                         budget -= patch.length;
                     return { path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, patch };
                 });
-                if (page.meta(files.length, pr.changedFiles).nextPage)
+                const total = pr.changedFiles ?? FILES_LIMIT;
+                if (total > FILES_LIMIT || (pr.changedFiles != null && files.length < page.limit && offset + files.length < total))
+                    result.incomplete = true;
+                if (files.length === page.limit && offset + files.length < Math.min(total, FILES_LIMIT))
                     next.push('files');
             }
             if (include.has('diff')) {
@@ -376,12 +390,38 @@ export function parseReviewComments(raw) {
     }
     return { ok: true, comments };
 }
+/** Retargeting a PR can change the entire diff while preserving the head SHA. */
+export async function readRevision(args, opts, merge) {
+    const pr = await readTarget('pr', args, opts);
+    if (merge && !canMerge(pr))
+        throw new GhError('conflict', 'Merge blocked. Check the PR state, branch rules, reviews and checks.');
+    const { sha, ref, label, repo } = pr.head ?? {};
+    const base = pr.base?.ref;
+    const mergeStatus = merge ? (pr.mergeable_state ?? 'unknown').toLowerCase() : undefined;
+    const fork = typeof label === 'string' && typeof ref === 'string' && label.endsWith(':' + ref)
+        && isLogin(label.slice(0, -ref.length - 1));
+    if (pr.state !== 'open' || pr.merged || typeof sha !== 'string' || !/^[a-f0-9]{40}$/u.test(sha)
+        || typeof ref !== 'string' || !isBranch(ref) || typeof base !== 'string' || !isBranch(base)
+        || (repo != null && !isRepository(repo.full_name)) || (label != null && label !== ref && !fork)
+        || (pr.user != null && !isLogin(pr.user.login))
+        || (mergeStatus !== undefined && !/^[a-z_]{1,40}$/u.test(mergeStatus))) {
+        throw new GhError('conflict', 'Could not verify the open PR and its source and target branches.');
+    }
+    const revision = {
+        nodeId: pr.node_id, headSha: sha, head: label ?? ref, headRepo: repo?.full_name, base,
+        author: pr.user?.login.toLowerCase(), mergeStatus,
+    };
+    if (args.headSha !== undefined && Object.entries(revision).some(([key, value]) => args[key] !== value)) {
+        throw new GhError('conflict', 'The PR or its merge status changed after approval. Inspect the current comparison first.');
+    }
+    return revision;
+}
 export function prReviewTool(runtime) {
     return {
         name: 'bgh_pr_review',
         description: 'Review a PR with optional line comments. Both comment and request-changes require a top-level body. Thread actions take threadId.',
         parameters: parameters({
-            repo: repoField, number: numberField, expectedHeadSha: expectedHead, body: textField, threadId: textField,
+            repo: repoField, number: numberField, expectedHeadSha: expectedHead, expectedBase, body: textField, threadId: textField,
             action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'] },
             comments: {
                 type: 'array',
@@ -414,9 +454,7 @@ export function prReviewTool(runtime) {
                 ...note, ...startLine ? { start_line: startLine, start_side: note.side } : {},
             }));
             const event = action === 'approve' ? 'APPROVE' : action === 'request-changes' ? 'REQUEST_CHANGES' : 'COMMENT';
-            const current = await readTarget('pr', args, opts);
-            if (current.head?.sha !== args.headSha)
-                return err('conflict', 'The PR changed after approval. Review the latest head.');
+            await readRevision(args, opts, false);
             const review = await ghApi('repos/' + String(repo) + '/pulls/' + String(number) + '/reviews', {
                 ...opts, method: 'POST',
                 body: { event, commit_id: args.headSha, ...pick(args, ['body']), ...notes.length ? { comments: notes } : {} },
@@ -449,7 +487,7 @@ export function prMergeTool(runtime) {
         name: 'bgh_pr_merge',
         description: 'Merge the approved PR head with squash (default), merge or rebase. Repository settings may automatically delete the source branch.',
         parameters: parameters({
-            repo: repoField, number: numberField, expectedHeadSha: expectedHead,
+            repo: repoField, number: numberField, expectedHeadSha: expectedHead, expectedBase,
             method: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
             deleteBranch: { type: 'boolean', description: 'Legacy option. Must be omitted or false.' },
         }, ['number']),
@@ -457,12 +495,9 @@ export function prMergeTool(runtime) {
         timeoutMs: 60_000,
         async execute(args, exec) {
             const opts = options(runtime, exec.signal);
-            const { repo, number, headSha, base } = args;
+            const { repo, number, headSha } = args;
             const path = 'repos/' + String(repo) + '/pulls/' + String(number);
-            const pr = await readTarget('pr', args, opts);
-            if (pr.head?.sha !== headSha || pr.base?.ref !== base || !canMerge(pr)) {
-                return err('conflict', 'The PR changed or is no longer mergeable. Review it again before merging.');
-            }
+            await readRevision(args, opts, true);
             const method = args.method ?? 'squash';
             const result = await ghApi(path + '/merge', { ...opts, method: 'PUT', body: { merge_method: method, sha: headSha } });
             if (!result.merged)

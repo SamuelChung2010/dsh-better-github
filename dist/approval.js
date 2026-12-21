@@ -83,12 +83,17 @@ export function approvalReason(tool, args, locale = 'en') {
         parts.push((zh ? '新建分支，基于 ' : 'new branch from ') + String(args.baseBranch));
     if (args.sha || args.previousHead || args.headSha)
         parts.push(String(args.sha ?? args.previousHead ?? args.headSha));
+    if (args.headRepo && args.headRepo !== args.repo)
+        parts.push((zh ? '来源仓库 ' : 'source ') + String(args.headRepo));
     if (args.head)
         parts.push(String(args.head) + ' → ' + String(args.base));
     else if (args.base)
         parts.push((zh ? '目标分支 ' : 'base ') + String(args.base));
     if (tool === 'bgh_pr_merge') {
         parts.push(String(args.method ?? 'squash'));
+        parts.push((zh ? '合并状态 ' : 'merge status ') + String(args.mergeStatus ?? 'unknown'));
+        if (args.mergeStatus === 'unstable')
+            parts.push(zh ? '部分检查尚未通过' : 'Some checks have not passed.');
         parts.push(zh ? '未请求删除源分支，仓库设置仍可能自动删除' : 'No branch deletion requested. Repository settings may auto-delete the source branch.');
     }
     if (Array.isArray(args.files)) {
@@ -149,7 +154,7 @@ export function registerApprovalGate(ctx, runtime, tools) {
             const status = await runtime.store.status(call.signal, true);
             if (!status.login)
                 return { kind: 'deny', reason: 'Connect GitHub before requesting a change.' };
-            const target = structuredClone(await prepareWrite(runtime, call, exec.name, exec.arguments));
+            const target = structuredClone(await prepareWrite(runtime, call, exec.name, exec.arguments, status.login));
             if (call.signal.aborted || lifecycle.signal.aborted)
                 return { kind: 'cancel' };
             const identity = '@' + status.login + ' · ' + runtime.config.host + ' · ';

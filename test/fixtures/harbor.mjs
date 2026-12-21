@@ -1,5 +1,5 @@
 /** A fictional development repository, with dates relative to the current test. */
-export const MODES = ['normal', 'empty', 'signed-out', 'forbidden', 'network', 'large', 'limited', 'switched']
+export const MODES = ['normal', 'empty', 'signed-out', 'expired', 'forbidden', 'network', 'large', 'large-diff', 'limited', 'switched']
 const project = 'octo-lab/harbor'
 
 const searchIssue = [
@@ -148,6 +148,8 @@ export function harbor(mode = 'normal') {
     130: [check('Benchmark', 'pending', 198)],
   }
   if (mode === 'large') {
+    data.checks[132].push({ name: 'external/smoke', workflow: '', bucket: 'pending', state: 'PENDING', link: 'https://ci.example.invalid/132' })
+    data.inline[132].push({ ...note('yuan', 9, 'Cover a deleted session here too.'), path: 'src/sidebar/SessionList.tsx', line: 23 })
     for (let i = 0; i < 48; i++) data.comments[128].push(note('lin', 7, '索引复测记录 ' + (i + 1)))
     for (let i = 0; i < 20; i++) data.files[132].push(change(`src/locales/locale-${i}.json`, '@@ -1 +1 @@\n-{}\n+{"search":"Search"}'))
     for (let i = 0; i < 48; i++) {
@@ -155,10 +157,15 @@ export function harbor(mode = 'normal') {
       data.assignees.push('maintainer-' + i)
     }
   }
+  if (mode === 'large-diff') {
+    data.files[132] = Array.from({ length: 3010 }, (_, i) => ({
+      filename: 'generated/' + (i + 1) + '.bin', status: 'added', additions: 0, deletions: 0,
+    }))
+  }
 
   function item(number, title, author, label, assignee, body, age) {
     return {
-      number, title, body, user: { login: author }, labels: [{ name: label }],
+      number, node_id: 'I_' + number, title, body, user: { login: author }, labels: [{ name: label }],
       assignees: assignee ? [{ login: assignee }] : [], comments: data.comments[number]?.length ?? 0,
       updated_at: ago(age), created_at: ago(age + 1440), state: number < 120 || number === 129 ? 'closed' : 'open',
       repository_url: 'https://api.github.com/repos/' + project,
@@ -172,7 +179,7 @@ export function harbor(mode = 'normal') {
     data.items.push({
       ...item(number, title, author, label, '', body, [12, 40, 220, 360, 1800][i]),
       html_url: `https://github.com/${project}/pull/${number}`,
-      head: { ref: branch, label: 'octo-lab:' + branch, sha: sha.repeat(40) },
+      node_id: 'PR_' + number, head: { ref: branch, label: 'octo-lab:' + branch, sha: sha.repeat(40), repo: { full_name: project } },
       base: { ref: 'main', repo: { full_name: project } },
       requested_reviewers: number > 130 ? [{ login: 'lin' }] : [],
       merged, merged_at: merged ? ago(360) : null, draft: number === 130,
@@ -183,7 +190,9 @@ export function harbor(mode = 'normal') {
   }
   if (mode === 'large') {
     for (let i = 0; i < 1000; i++) {
-      data.items.push(item(200 + i, `Check workspace migration for snapshot ${i + 1}`, 'sam', 'testing', '', 'Verify saved sessions after upgrading.', 3000 + i))
+      const issue = item(200 + i, `Check workspace migration for snapshot ${i + 1}`, 'sam', 'testing', '', 'Verify saved sessions after upgrading.', 3000 + i)
+      if (i === 0) issue.labels = data.labels.slice(0, 12).map(name => ({ name }))
+      data.items.push(issue)
     }
     state.nextNumber = 1200
   }

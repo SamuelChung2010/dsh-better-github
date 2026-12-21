@@ -30,6 +30,9 @@ export declare function readRepositoryTarget(repo: string, opts: GhOptions): Pro
 }>;
 /** Mirror the panel's known blockers, including states where GitHub still says mergeable=true. */
 export declare function canMerge(pr: RestTarget): boolean;
+/** Match the complete REST origin and path, including the GHES API prefix. */
+export declare function matchesRepository(url: unknown, repo: string, host?: string): boolean;
+export declare function matchesTarget(data: Partial<RestTarget>, kind: 'issue' | 'pr', repo: string, host?: string): boolean;
 export declare function readTarget<T extends object = object>(kind: 'issue' | 'pr', args: Args, opts: GhOptions): Promise<RestTarget & T>;
 /** GraphQL node IDs are global. A thread may not expand an approval beyond the named PR. */
 export declare function verifyThreadTarget(args: Args, opts: GhOptions): Promise<void>;

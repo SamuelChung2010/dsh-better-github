@@ -26,10 +26,18 @@ function unsupported() {
   throw new Error('Unsupported local fixture command')
 }
 
-function page(items, params) {
+function page(items, params, max = Infinity) {
   const limit = Number(params.get('per_page') ?? 30)
   const offset = (Number(params.get('page') ?? 1) - 1) * limit
-  return items.slice(offset, offset + limit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) fail(422, 'Invalid page')
+  if (max === 1000 && offset >= max) fail(422, 'Only the first 1000 search results are available')
+  return items.slice(offset, Math.min(offset + limit, max))
+}
+
+function jsonFields(value) {
+  const fields = arg('--json')?.split(',')
+  if (!fields?.length || fields.some(field => !Object.hasOwn(value, field))) unsupported()
+  return Object.fromEntries(fields.map(field => [field, value[field]]))
 }
 
 function metadata(repo) {
@@ -40,20 +48,45 @@ function metadata(repo) {
 }
 
 function summary(item) {
+  if (!item.head) return item
+  // REST search and the Issues API return a PR as an issue with a nested marker.
+  const { head, base, merged, merged_at, mergeable, mergeable_state, merge_commit_sha, requested_reviewers,
+    additions, deletions, changed_files, ...issue } = item
   return {
-    ...item, ...(item.head ? { pull_request: { merged_at: item.merged_at } } : {}),
+    ...issue, pull_request: {
+      url: item.repository_url + '/pulls/' + item.number, html_url: item.html_url, merged_at,
+    },
+  }
+}
+
+function pull(item) {
+  const { repository_url, ...value } = item
+  return value
+}
+
+// gh pr view --json statusCheckRollup exports a union. Only gh pr checks
+// flattens both types into {name, state, bucket, link, workflow}.
+function checkContext({ name, state, link, workflow }) {
+  if (!workflow) return { __typename: 'StatusContext', context: name, state, targetUrl: link }
+  const pending = ['QUEUED', 'IN_PROGRESS', 'PENDING'].includes(state)
+  return {
+    __typename: 'CheckRun', name, workflowName: workflow, detailsUrl: link,
+    status: pending ? state : 'COMPLETED', conclusion: pending ? '' : state,
   }
 }
 
 function prView(item, data) {
+  const review = data.reviews[item.number]?.findLast(note => ['APPROVED', 'CHANGES_REQUESTED'].includes(note.state))
   return {
-    number: item.number, title: item.title, body: item.body, state: item.merged ? 'MERGED' : item.state.toUpperCase(),
+    id: item.node_id, number: item.number, title: item.title, body: item.body, state: item.merged ? 'MERGED' : item.state.toUpperCase(),
     author: item.user, createdAt: item.created_at, updatedAt: item.updated_at, url: item.html_url,
-    labels: item.labels, assignees: item.assignees, isDraft: item.draft, reviewRequests: item.requested_reviewers,
+    labels: item.labels, assignees: item.assignees, isDraft: item.draft,
+    reviewRequests: item.requested_reviewers?.map(user => ({ __typename: 'User', login: user.login })),
     headRefName: item.head?.ref, headRefOid: item.head?.sha, baseRefName: item.base?.ref,
-    reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: item.mergeable_state?.toUpperCase(),
-    mergeable: item.mergeable ? 'MERGEABLE' : 'CONFLICTING', additions: item.additions,
-    deletions: item.deletions, changedFiles: item.changed_files, statusCheckRollup: data.checks[item.number] ?? [],
+    reviewDecision: review?.state ?? 'REVIEW_REQUIRED', mergeStateStatus: item.mergeable_state?.toUpperCase(),
+    mergeable: item.mergeable == null ? 'UNKNOWN' : item.mergeable ? 'MERGEABLE' : 'CONFLICTING', additions: item.additions,
+    deletions: item.deletions, changedFiles: item.changed_files, autoMergeRequest: null,
+    statusCheckRollup: (data.checks[item.number] ?? []).map(checkContext),
   }
 }
 
@@ -82,26 +115,67 @@ function issueSearch(state, query, sort = 'updated', order = 'desc') {
   return { data, result }
 }
 
+function connection(rows, { limit, after }) {
+  const cursor = after == null ? 'offset:0' : Buffer.from(after, 'base64').toString()
+  if (!/^offset:\d+$/u.test(cursor) || !Number.isInteger(limit) || limit < 1 || limit > 100) fail(422, 'Invalid cursor or limit')
+  const start = Number(cursor.slice(7))
+  const nodes = rows.slice(start, start + limit)
+  const end = start + nodes.length
+  const endCursor = nodes.length ? Buffer.from('offset:' + end).toString('base64') : null
+  return { nodes, pageInfo: { hasNextPage: end < rows.length, endCursor } }
+}
+
 function graphql(state, request) {
-  if (!request.query?.startsWith('query(')) unsupported()
-  const { q, limit, after, owner, name, number } = request.variables
+  if (!request.query?.startsWith('query(') && !request.query?.startsWith('mutation(')) unsupported()
+  const { q, owner, name, number, id } = request.variables
   if (request.query.includes('search(query:')) {
     const { data, result } = issueSearch(state, q)
-    const start = Number(after ?? 0)
-    const nodes = result.slice(start, start + limit).map(item => ({
-      ...prView(item, data), labels: { nodes: item.labels }, assignees: { nodes: item.assignees },
-    }))
-    const end = start + nodes.length
-    return { data: { search: { nodes, issueCount: result.length, pageInfo: { hasNextPage: end < result.length, endCursor: String(end) } } } }
+    const search = connection(result.slice(0, 1000), request.variables)
+    search.issueCount = result.length
+    search.nodes = search.nodes.map(item => {
+      const view = prView(item, data)
+      const { number, title, state, author, url, createdAt, updatedAt } = view
+      const row = { number, title, state, author, url, createdAt, updatedAt }
+      if (item.head) Object.assign(row, {
+        isDraft: view.isDraft, headRefName: view.headRefName, baseRefName: view.baseRefName, reviewDecision: view.reviewDecision,
+      })
+      for (const key of ['labels', 'assignees']) {
+        const nodes = item[key].slice(0, 10)
+        row[key] = { nodes, pageInfo: { hasNextPage: item[key].length > nodes.length } }
+      }
+      return row
+    })
+    return { data: { search } }
   }
   if (request.query.includes('reviewThreads(')) {
     const notes = state.projects[owner + '/' + name]?.inline[number] ?? []
-    const pageInfo = { hasNextPage: false }
-    const nodes = notes.map(note => ({
-      id: 'thread-' + note.id, path: note.path, line: note.line, isResolved: false, isOutdated: false,
-      comments: { nodes: [{ author: note.user, body: note.body }], pageInfo },
+    const reviewThreads = connection(notes, request.variables)
+    reviewThreads.nodes = reviewThreads.nodes.map(note => ({
+      id: 'thread-' + note.id, path: note.path, line: note.line, isResolved: !!note.resolved, isOutdated: false,
+      comments: { nodes: [{ author: note.user, body: note.body }], pageInfo: { hasNextPage: false } },
     }))
-    return { data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo } } } } }
+    return { data: { repository: { pullRequest: { reviewThreads } } } }
+  }
+  // Only the four mutations that the approved agent tools can submit.
+  const mutation = /^mutation\(\$id:ID!\)\{(\w+)\(/u.exec(request.query)?.[1]
+  for (const [repo, project] of Object.entries(state.projects)) {
+    for (const pr of project.items.filter(item => item.head)) {
+      if (pr.node_id === id && ['convertPullRequestToDraft', 'markPullRequestReadyForReview'].includes(mutation)) {
+        pr.draft = mutation === 'convertPullRequestToDraft'
+        pr.updated_at = now
+        return { data: { [mutation]: { pullRequest: { isDraft: pr.draft } } } }
+      }
+      const note = project.inline[pr.number]?.find(note => 'thread-' + note.id === id)
+      if (!note) continue
+      if (request.query.includes('node(id:$id)')) {
+        const pullRequest = { number: pr.number, repository: { nameWithOwner: repo } }
+        return { data: { node: { pullRequest } } }
+      }
+      if (['resolveReviewThread', 'unresolveReviewThread'].includes(mutation)) {
+        note.resolved = mutation === 'resolveReviewThread'
+        return { data: { [mutation]: { thread: { isResolved: note.resolved } } } }
+      }
+    }
   }
   unsupported()
 }
@@ -117,20 +191,24 @@ function read(state, path, params) {
     if (path === 'search/issues') {
       hits = issueSearch(state, q, params.get('sort') ?? 'updated', params.get('order') ?? 'desc').result.map(summary)
     } else if (path === 'search/repositories') {
-      const text = (q.match(/"([^"]+)"/u)?.[1] ?? q.replace(/(?:in|user|fork):\S+/gu, '').trim()).toLowerCase()
-      hits = state.repositories.filter(repo => repo.full_name.toLowerCase().includes(text)).map(metadata)
+      const owner = q.match(/(?:^|\s)(?:user|org):(\S+)/u)?.[1]?.toLowerCase()
+      const text = (q.match(/"([^"]+)"/u)?.[1] ?? q.replace(/(?:in|org|user|fork):\S+/gu, '').trim()).toLowerCase()
+      hits = state.repositories.filter(repo => {
+        const [login, name] = repo.full_name.toLowerCase().split('/')
+        return (!owner || owner === login) && name.includes(text)
+      }).map(metadata)
     } else unsupported()
-    return { total_count: hits.length, incomplete_results: false, items: page(hits, params) }
+    return { total_count: hits.length, incomplete_results: false, items: page(hits, params, 1000) }
   }
   const { repo, data, section, item, suffix } = lookup(state, path)
   if (!section) return metadata(repo)
   if (section === 'labels') return page(data.labels.map(name => ({ name })), params)
   if (section === 'assignees') return page(data.assignees.map(login => ({ login })), params)
   if (!item) fail()
-  if (!suffix) return section === 'issues' ? summary(item) : item
+  if (!suffix) return section === 'issues' ? summary(item) : pull(item)
   const field = section === 'pulls' && suffix === 'comments' ? 'inline' : suffix
-  if (!['comments', 'reviews', 'files', 'inline'].includes(field)) unsupported()
-  return page(data[field][item.number] ?? [], params)
+  if (!['comments', 'reviews', 'files', 'inline'].includes(field) || (section === 'issues' && field !== 'comments')) unsupported()
+  return page(data[field][item.number] ?? [], params, field === 'files' ? 3000 : Infinity)
 }
 
 function lookup(state, path) {
@@ -157,48 +235,72 @@ function write(state, path, body) {
   const limited = state.mode === 'limited'
   if (!item && method === 'POST' && !suffix) {
     if (!body.title || (section === 'pulls' && (!body.head || !body.base))) fail(422, 'Validation Failed')
+    const head = section === 'pulls' && (body.head.includes(':') ? body.head : repo.full_name.split('/')[0] + ':' + body.head)
+    if (head) {
+      const sameBranch = head === repo.full_name.split('/')[0] + ':' + body.base
+      const existing = data.items.some(pr => pr.state === 'open' && pr.head?.label === head && pr.base.ref === body.base)
+      if (sameBranch || existing) fail(422, 'Validation Failed')
+    }
     const number = state.nextNumber++
     const created = {
-      number, title: '', body: '', state: 'open', user: actor, comments: 0, labels: [], assignees: [],
+      number, node_id: (head ? 'PR_' : 'I_') + number, title: '', body: '', state: 'open', user: actor, comments: 0, labels: [], assignees: [],
       created_at: now, updated_at: now, repository_url: 'https://api.github.com/repos/' + repo.full_name,
       html_url: `https://github.com/${repo.full_name}/${section === 'issues' ? 'issues' : 'pull'}/${number}`,
     }
     fields(created, body, limited)
     if (section === 'pulls') Object.assign(created, {
-      head: { ref: body.head.split(':').at(-1), label: body.head, sha: 'f'.repeat(40) },
+      head: { ref: body.head.split(':').at(-1), label: head, sha: 'f'.repeat(40),
+        repo: { full_name: head.split(':')[0] + '/' + repo.full_name.split('/')[1] } },
       base: { ref: body.base, repo: { full_name: repo.full_name } }, draft: !!body.draft, requested_reviewers: [],
       mergeable: true, mergeable_state: 'clean', changed_files: 0, additions: 0, deletions: 0, merged: false, merged_at: null,
     })
     data.items.push(created)
-    return created
+    return head ? pull(created) : created
   }
   if (!item) fail()
   item.updated_at = now
   if (!suffix && method === 'PATCH') {
     fields(item, body, limited)
     if (body.base && item.base) item.base.ref = body.base
-    return item
+    return section === 'pulls' ? pull(item) : summary(item)
   }
   if (method === 'POST' && ['comments', 'reviews'].includes(suffix)) {
-    const note = { id: state.nextId++, user: actor, body: body.body ?? '', created_at: now }
-    note.html_url = item.html_url + '#issuecomment-' + note.id
+    const note = { id: state.nextId++, user: actor, body: body.body ?? '' }
     if (suffix === 'reviews') {
+      if (section !== 'pulls') unsupported()
+      if (!['APPROVE', 'COMMENT', 'REQUEST_CHANGES'].includes(body.event) ||
+          body.event !== 'APPROVE' && !note.body.trim() ||
+          body.event !== 'COMMENT' && item.user.login === state.login) fail(422, 'Invalid review')
       if (body.commit_id && item.head?.sha !== body.commit_id) fail(422, 'Review commit changed')
       note.state = { APPROVE: 'APPROVED', COMMENT: 'COMMENTED', REQUEST_CHANGES: 'CHANGES_REQUESTED' }[body.event]
+      if (body.event !== 'COMMENT') {
+        item.requested_reviewers = item.requested_reviewers.filter(user => user.login !== state.login)
+      }
+      note.commit_id = item.head.sha
       note.submitted_at = now
+      note.html_url = item.html_url + '#pullrequestreview-' + note.id
       for (const comment of body.comments ?? []) {
+        if (!comment.path || !comment.body?.trim() || !Number.isInteger(comment.line) || comment.line <= 0) fail(422, 'Invalid inline comment')
         ;(data.inline[item.number] ??= []).push({ id: state.nextId++, user: actor, ...comment, created_at: now })
       }
-    } else item.comments++
+    } else {
+      if (section !== 'issues') unsupported()
+      if (!note.body.trim()) fail(422, 'Invalid comment')
+      note.created_at = now
+      note.html_url = item.html_url + '#issuecomment-' + note.id
+      item.comments++
+    }
     const list = data[suffix][item.number] ??= []
     list.push(note)
     return note
   }
   if (suffix === 'merge' && section === 'pulls' && method === 'PUT') {
-    if (body.sha !== item.head.sha) fail(409, 'Head changed')
-    if (item.state !== 'open' || item.draft || item.mergeable_state === 'blocked') fail(405, 'Pull request is not mergeable')
-    Object.assign(item, { state: 'closed', merged: true, merged_at: now })
-    return { merged: true, sha: item.head.sha, message: 'Pull Request successfully merged' }
+    if (body.sha && body.sha !== item.head.sha) fail(409, 'Head changed')
+    if (body.merge_method && !['merge', 'squash', 'rebase'].includes(body.merge_method)) fail(422, 'Invalid merge method')
+    if (item.state !== 'open' || item.draft || !item.mergeable || item.mergeable_state === 'blocked') fail(405, 'Pull request is not mergeable')
+    const sha = item.number.toString(16).padStart(40, '0')
+    Object.assign(item, { state: 'closed', merged: true, merged_at: now, merge_commit_sha: sha })
+    return { merged: true, sha, message: 'Pull Request successfully merged' }
   }
   if (suffix === 'labels' && method === 'POST') {
     const names = new Set([...item.labels.map(label => label.name), ...body.labels])
@@ -217,26 +319,33 @@ function write(state, path, body) {
 }
 
 function handle(state, body) {
-  if (command === 'auth' && target === 'status' && args.includes('--json') && !args.includes('--show-token')) {
-    if (state.mode === 'signed-out') return { hosts: {} }
-    const entry = { host, login: state.login, state: 'success', active: true, scopes: 'repo, read:org', tokenSource: 'keyring' }
-    if (state.mode === 'network') Object.assign(entry, { state: 'error', error: 'dial tcp: no such host' })
-    return { hosts: { [host]: [entry, { ...entry, active: false, login: state.login === 'lin' ? 'mira' : 'lin' }] } }
+  if (command === 'auth' && target === 'status' && arg('--json') === 'hosts' && !args.includes('--show-token')) {
+    if (state.mode === 'signed-out') {
+      process.stderr.write('You are not logged into any GitHub hosts. To log in, run: gh auth login\n')
+      return { hosts: {} }
+    }
+    const entry = { host, login: state.login, state: 'success', active: true, scopes: 'repo, read:org', tokenSource: 'keyring', gitProtocol: 'https' }
+    const inactive = { ...entry, active: false, login: state.login === 'lin' ? 'mira' : 'lin' }
+    if (state.mode === 'network') Object.assign(entry, { state: 'error', scopes: undefined, error: 'dial tcp: no such host' })
+    if (state.mode === 'expired') Object.assign(entry, {
+      state: 'error', error: 'HTTP 401: Bad credentials', scopes: undefined,
+      refreshable: true, tokenExpiresAt: '2020-01-01T00:00:00Z',
+    })
+    return { hosts: { [host]: args.includes('--active') ? [entry] : [entry, inactive] } }
   }
-  if (state.mode === 'signed-out') fail(401, 'Bad credentials')
+  if (state.mode === 'signed-out' || state.mode === 'expired') fail(401, 'Bad credentials')
   if (state.mode === 'network') throw new Error('network unavailable')
   if (state.mode === 'forbidden') fail(403, 'Resource not accessible')
   if (command === 'pr') {
     const repo = (arg('--repo') ?? arg('-R') ?? '').split('/').slice(-2).join('/')
     const { item, data } = lookup(state, 'repos/' + repo + '/pulls/' + number)
-    if (target === 'view') return prView(item, data)
+    if (target === 'view') return jsonFields(prView(item, data))
     if (target === 'diff') return (data.files[number] ?? []).map(file => `diff --git a/${file.filename} b/${file.filename}\n${file.patch}`).join('\n')
     if (target !== 'checks') unsupported()
     const checks = data.checks[number]
     if (!checks?.length) throw new Error(`no checks reported on the '${item.head.ref}' branch`)
-    if (checks.some(check => check.bucket === 'fail')) process.exitCode = 1
-    else if (checks.some(check => check.bucket === 'pending')) process.exitCode = 8
-    return checks
+    // gh 2.106.1 exports JSON before evaluating the non-JSON exit codes 1/8.
+    return checks.map(jsonFields)
   }
   if (command !== 'api' || !target) unsupported()
   const [path, query] = target.split('?')
@@ -258,7 +367,6 @@ async function lockWrite() {
 async function main() {
   if (resolve(process.env.GH_CONFIG_DIR ?? '') !== config) throw new Error('Missing isolated GH_CONFIG_DIR')
   if (command === '--version') return 'gh version 2.106.1 (harbor-fixture)'
-  const writing = command === 'api' && method !== 'GET' && target !== 'graphql'
   let body
   if (args.includes('--input')) {
     if (arg('--input') !== '-') unsupported()
@@ -267,6 +375,8 @@ async function main() {
     for await (const chunk of process.stdin) input += chunk
     body = JSON.parse(input)
   }
+  const writing = command === 'api' && method !== 'GET' &&
+    (target !== 'graphql' || body?.query?.startsWith('mutation('))
   const lock = writing ? await lockWrite() : undefined
   try {
     const state = JSON.parse(await readFile(file, 'utf8'))

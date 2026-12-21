@@ -234,6 +234,104 @@ test('issue reads skip unnecessary comment requests and preserve the next page',
   assert.match(host.reads().at(-1).args[1], /comments\?per_page=1&page=2/u)
 })
 
+test('search reports server and nested metadata limits and stops on an empty cursor page', async t => {
+  const node = { number: issue.number, title: 'History', state: 'OPEN' }
+  let search = { nodes: [node], issueCount: 1001, pageInfo: { hasNextPage: true, endCursor: 'next' } }
+  const host = agentHost(t, () => response({ data: { search } }))
+  const list = { repo, action: 'list' }
+  const capped = await host.read('bgh_issue', list)
+  assert.equal(capped.incomplete, true)
+  assert.equal(capped.nextCursor, 'next')
+  assert.equal(capped.total, 1001)
+  assert.match(JSON.parse(host.reads()[0].input).query, /labels\(first:10\)\{nodes\{name\} pageInfo\{hasNextPage\}/u)
+  search = { nodes: [{ ...node, labels: { nodes: [{ name: 'bug' }], pageInfo: { hasNextPage: true } } }],
+    issueCount: 1, pageInfo: { hasNextPage: false } }
+  const labels = await host.read('bgh_pr', list)
+  assert.equal(labels.incomplete, true)
+  assert.equal(labels.pullRequests[0].incomplete, true)
+  assert.deepEqual(labels.pullRequests[0].labels, ['bug'])
+  search = { nodes: [], issueCount: 8, pageInfo: { hasNextPage: true, endCursor: 'more' } }
+  const empty = await host.read('bgh_issue', { ...list, cursor: 'next' })
+  assert.equal(empty.incomplete, true)
+  assert.equal(empty.nextCursor, undefined)
+})
+
+test('empty file and comment pages stop, and a large pull cannot advance beyond file 3000', async t => {
+  let changedFiles = 4200, count = 100
+  const host = agentHost(t, ({ path }) => {
+    if (path === 'view') return response({ ...pullView, changedFiles })
+    if (path.includes('/files?')) return response(Array.from({ length: count }, (_, i) => ({ filename: 'file' + i })))
+    if (path.includes('/comments?')) return response([])
+    return response({ ...issue, comments: 100 })
+  })
+  const read = { repo, number: pullView.number, include: ['files'], limit: 100 }
+  const before = await host.read('bgh_pr', { ...read, page: 29 })
+  assert.equal(before.nextPage, 30)
+  assert.equal(before.incomplete, true)
+  const last = await host.read('bgh_pr', { ...read, page: 30 })
+  assert.equal(last.files.length, 100)
+  assert.equal(last.nextPage, undefined)
+  assert.equal(last.incomplete, true)
+  const beyond = await host.read('bgh_pr', { ...read, page: 31 })
+  assert.equal(beyond.files.length, 0)
+  assert.equal(beyond.nextPage, undefined)
+  assert.equal(host.reads().filter(call => call.args[1].includes('/files?')).length, 2)
+  changedFiles = 200
+  count = 0
+  const empty = await host.read('bgh_pr', read)
+  assert.equal(empty.incomplete, true)
+  assert.equal(empty.nextPage, undefined)
+  assert.equal((await host.read('bgh_issue', { repo, number: issue.number })).nextPage, undefined)
+})
+
+test('review and merge approvals bind the base, fork, source ref and state at the same SHA', async t => {
+  const head = { ...pr.head, label: 'mira:feature', repo: { full_name: 'mira/fork' } }
+  const original = { ...pr, head, mergeable_state: 'clean', user: { login: 'mira' } }
+  let current = original
+  const host = agentHost(t, () => response(current))
+  for (const name of ['bgh_pr_review', 'bgh_pr_merge']) {
+    const merge = name === 'bgh_pr_merge'
+    const args = { repo, number: pr.number, expectedHeadSha: sha, ...merge ? {} : { action: 'approve' } }
+    assert.equal((await host.ask(host.execution(name, { ...args, expectedBase: 'release' }))).kind, 'deny')
+    for (const update of [
+      { base: { ...pr.base, ref: 'release' } }, { head: { ...head, label: 'other:feature' } },
+      { head: { ...head, repo: { full_name: 'mira/another' } } }, { head: { ...head, ref: 'unsafe' } },
+      { head: { ...head, ref: 'release', label: 'mira:release' } }, { state: 'closed' },
+      ...merge ? [{ mergeable_state: 'unstable' }, { mergeable_state: 'unknown' }] : [{ user: { login: 'octocat' } }],
+    ]) {
+      current = original
+      const call = host.execution(name, { ...args, expectedBase: 'main' })
+      const preview = await host.ask(call)
+      assert.equal(preview.kind, 'ask')
+      assert.match(preview.reason, /mira\/fork.*mira:feature → main/u)
+      if (merge) assert.match(preview.reason, /merge status clean/u)
+      current = { ...original, ...update }
+      assert.equal((await host.run(call)).code, 'conflict', JSON.stringify(update))
+    }
+    current = original
+  }
+  current = { ...original, mergeable_state: 'unstable' }
+  const warning = await host.ask(host.execution('bgh_pr_merge', { repo, number: pr.number }))
+  assert.match(warning.displayReason.zh, /部分检查尚未通过/u)
+  assert.equal(host.writes().length, 0)
+})
+
+test('PR authors can comment but cannot approve or request changes on their own work', async t => {
+  const host = agentHost(t, ({ method }) => response(method === 'GET'
+    ? { ...pr, user: { login: 'OctoCat' } } : { id: 2, state: 'COMMENTED' }))
+  const args = { repo, number: pr.number, body: 'One point.' }
+  for (const action of ['approve', 'request-changes']) {
+    const call = host.execution('bgh_pr_review', { ...args, action })
+    const denied = await host.ask(call)
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /their own PR/u)
+    assert.equal((await host.run(call)).code, 'approval-required')
+  }
+  const result = await host.approved('bgh_pr_review', { ...args, action: 'comment' })
+  assert.equal(result.state, 'COMMENTED')
+  assert.equal(host.writes().length, 1)
+})
+
 test('issue and PR reads reject transferred or unverifiable targets before loading any extra section', async t => {
   let current
   const host = agentHost(t, () => response(current))

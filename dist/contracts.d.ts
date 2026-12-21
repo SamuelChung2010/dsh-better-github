@@ -176,6 +176,7 @@ export type Mutation = ({
     type: 'review';
     kind: 'pr';
     sha: string;
+    base: string;
     event: ReviewEvent;
     body: string;
 }) | (Target & {

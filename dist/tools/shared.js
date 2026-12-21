@@ -188,7 +188,7 @@ export function pagination(args) {
         query: 'per_page=' + limit + '&page=' + page,
         slice(items) { return items.slice((page - 1) * limit, page * limit); },
         meta(count, total) {
-            const more = total === undefined ? count >= limit : page * limit < total;
+            const more = count > 0 && (total === undefined ? count >= limit : page * limit < total);
             return { count, page, ...more ? { nextPage: page + 1 } : {} };
         },
     };

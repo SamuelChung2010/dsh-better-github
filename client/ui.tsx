@@ -22,9 +22,13 @@ export function Loading() {
   return <div role="status" className="bgh-message">{useT()('loading')}</div>
 }
 
-export function More({ page }: { page: { more: boolean; load(): void; loading: boolean; error?: Key; retry(): void; incomplete?: boolean } }) {
+export function retryRead(error: Key, retry: () => void, refresh?: () => void) {
+  return refresh && (error === 'account-changed' || error === 'not-connected') ? refresh : retry
+}
+
+export function More({ page, refresh }: { refresh?(): void; page: { more: boolean; load(): void; loading: boolean; error?: Key; retry(): void; incomplete?: boolean } }) {
   const t = useT()
-  if (page.error) return <Notice error={page.error} retry={page.retry} />
+  if (page.error) return <Notice error={page.error} retry={retryRead(page.error, page.retry, refresh)} />
   if (page.loading) return <Loading />
   return <>
     {page.incomplete && <div role="status" className="bgh-message">{t('incomplete')}</div>}
@@ -116,10 +120,48 @@ export function Link({ href, children, label }: { href: string; children: React.
 /** No remote images or custom protocol navigation from external discussions. */
 function restrictNavigation(event: React.SyntheticEvent) {
   const anchor = event.target instanceof Element ? event.target.closest('a') : null
-  if (anchor && !/^https?:\/\//iu.test(anchor.getAttribute('href') ?? '')) {
-    event.preventDefault()
-    event.stopPropagation()
+  if (!anchor) return
+  const raw = anchor.getAttribute('href') ?? ''
+  if (/^https?:\/\/[^\s\\]+$/iu.test(raw)) {
+    try {
+      const url = new URL(raw)
+      if (!url.username && !url.password && !raw.includes('[REDACTED]')) return
+    } catch { /* Treat malformed links like other unsupported protocols. */ }
   }
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+// DSH renders absolute Markdown images without prompting. Turn them into links.
+// Keep complete top-level code fences containing that syntax separate so that
+// copy-code preserves the source even inside a discussion with remote images.
+function safeBlocks(source: string): string[] {
+  if (!source.includes('![')) return [source]
+  const lines = source.split(/\r\n?|\n/u)
+  const blocks: string[] = []
+  let start = 0, opening = -1, marker = ''
+  const prose = (end: number) => {
+    if (end > start) blocks.push(lines.slice(start, end).join('\n').replace(/(?<!!)!+\[/gu, '['))
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(lines[i]!)
+    if (!fence) continue
+    if (!marker) {
+      if (fence[1]![0] === '`' && fence[2]!.includes('`')) continue
+      marker = fence[1]!
+      opening = i
+    } else if (fence[1]!.startsWith(marker) && !fence[2]!.trim()) {
+      const code = lines.slice(opening, i + 1).join('\n')
+      if (code.includes('![')) {
+        prose(opening)
+        blocks.push(code)
+        start = i + 1
+      }
+      marker = ''
+    }
+  }
+  prose(lines.length)
+  return blocks
 }
 
 export function Markdown({ text }: { text: string }) {
@@ -133,7 +175,7 @@ export function Markdown({ text }: { text: string }) {
   }
   return <div className="bgh-markdown" onClickCapture={restrictNavigation}
     onAuxClickCapture={restrictNavigation} onContextMenuCapture={restrictNavigation} onDragStartCapture={restrictNavigation}>
-    <MarkdownText omitHtml labels={labels} text={text.replace(/!\[/gu, '[')} />
+    {safeBlocks(text).map((block, i) => <MarkdownText key={i} omitHtml labels={labels} text={block} />)}
   </div>
 }
 

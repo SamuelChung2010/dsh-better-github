@@ -30,6 +30,9 @@ export async function request<K extends Operation>(login: string | undefined, da
       headers: { 'content-type': 'application/json', 'x-dsh-better-github': '1' },
       body: JSON.stringify({ login, data }),
     })
+    if ((response.status === 401 || response.status === 403) && !response.headers.get('content-type')?.includes('application/json')) {
+      throw new PanelError('hostForbidden')
+    }
     payload = await response.json() as ResponseData
     if (payload?.ok !== true && payload?.ok !== false) throw new Error()
     if (payload.ok && uncertain) {
@@ -39,7 +42,8 @@ export async function request<K extends Operation>(login: string | undefined, da
         || result.ignored.some(x => x !== 'labels' && x !== 'assignees')) throw new Error()
     }
     if (!payload.ok && typeof payload.code !== 'string') throw new Error()
-  } catch {
+  } catch (error) {
+    if (error instanceof PanelError) throw error
     throw new PanelError(uncertain ? 'unknown-result' : 'transport')
   }
   if (!payload.ok) throw new PanelError(errorKey(payload.code))

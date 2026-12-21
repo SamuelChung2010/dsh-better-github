@@ -30,7 +30,7 @@ function validateFields(m: Extract<Mutation, { type: 'edit' | 'newIssue' }>): vo
   const unique = (items: string[]) => new Set(items.map(s => s.toLowerCase())).size === items.length
   if (m.labels !== undefined) {
     check(Array.isArray(m.labels) && m.labels.length <= 100
-      && m.labels.every(s => validText(s, 50) && !/[\r\n]/u.test(s)) && unique(m.labels))
+      && m.labels.every(s => validText(s, 50) && !s.includes('[REDACTED]') && !/[\r\n]/u.test(s)) && unique(m.labels))
   }
   if (m.assignees !== undefined) {
     check(Array.isArray(m.assignees) && m.assignees.length <= 10
@@ -81,7 +81,8 @@ export function validateMutation(m: Mutation): WriteAction {
       check(validText(m.body, 65_536))
       return m.kind === 'pr' ? 'pr.comment' : 'issue.update'
     case 'review':
-      allowed('body event sha')
+      allowed('body event sha base')
+      check(validText(m.base, 255) && isBranch(m.base))
       check(m.kind === 'pr' && typeof m.sha === 'string' && /^[a-f0-9]{40}$/iu.test(m.sha))
       check(['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(m.event) && validText(m.body, 65_536, m.event === 'APPROVE'))
       return 'pr.review'
@@ -96,18 +97,20 @@ export function validateMutation(m: Mutation): WriteAction {
   }
 }
 
-function verifyCurrent(m: Mutation & Target, detail: Detail): void {
+function verifyCurrent(m: Mutation & Target, detail: Detail, login: string): void {
   check(detail.number === m.number && (detail.pull !== undefined) === (m.kind === 'pr'), 'conflict')
   if (m.type === 'edit' || m.type === 'state') {
     check(detail.updatedAt === m.updatedAt && detail.state !== 'merged', 'conflict')
     if (m.type === 'state') check(detail.state !== m.state, 'conflict')
     if (m.type === 'edit' && m.body !== undefined) check(!detail.truncated, 'conflict')
+    if (m.type === 'edit' && m.labels) check(!detail.labels.some(name => name.includes('[REDACTED]')), 'conflict')
     if (m.type === 'edit' && m.title !== undefined) check(!detail.title.includes('[REDACTED]'), 'conflict')
   }
   if (m.type === 'merge' || m.type === 'review') {
-    check(detail.state === 'open' && detail.pull?.sha === m.sha, 'conflict')
+    check(detail.state === 'open' && detail.pull?.sha === m.sha && detail.pull.base === m.base, 'conflict')
+    if (m.type === 'review' && m.event !== 'COMMENT') check(detail.author.toLowerCase() !== login.toLowerCase(), 'self-review')
     if (m.type === 'merge') {
-      check(!detail.draft && detail.pull.base === m.base && detail.pull.mergeable !== false, 'conflict')
+      check(!detail.draft && detail.pull.mergeable !== false, 'conflict')
       check(!['blocked', 'dirty', 'behind', 'draft'].includes(detail.pull.mergeStatus), 'blocked')
     }
   }
@@ -193,18 +196,18 @@ export class WritePreviews {
     check(actionAllowed(this.config, action), 'read-only')
   }
 
-  async #inspect(m: Mutation, options: GhOptions): Promise<Detail | undefined> {
+  async #inspect(m: Mutation, options: GhOptions, login: string): Promise<Detail | undefined> {
     if (!('number' in m)) return
     const { repo, kind, number } = m
     const detail = await readGitHub({ op: 'detail', repo, kind, number }, options) as Detail
-    verifyCurrent(m, detail)
+    verifyCurrent(m, detail, login)
     return detail
   }
 
   async prepare(login: string, mutation: Mutation, options: GhOptions): Promise<Preview> {
     const m = structuredClone(mutation)
     this.#check(m)
-    const detail = await this.#inspect(m, options)
+    const detail = await this.#inspect(m, options, login)
     options.signal?.throwIfAborted()
     this.#clearExpired()
     const preview: Preview = {
@@ -225,8 +228,11 @@ export class WritePreviews {
     check(preview && preview.login === login && preview.host === this.config.host, 'expired')
     const m = preview.mutation
     this.#check(m)
-    if ('number' in m) await this.#inspect(m, options)
-    else await readRepositoryTarget(m.repo, options)
+    if ('number' in m) {
+      const current = await this.#inspect(m, options, login)
+      if (m.type === 'merge' || m.type === 'review') check(current?.pull?.head === preview.head, 'conflict')
+      if (m.type === 'merge') check(current?.pull?.mergeStatus === preview.mergeStatus, 'conflict')
+    } else await readRepositoryTarget(m.repo, options)
     const account = await this.store.status(options.signal, true)
     check(account.login === login, 'account-changed')
     check(preview.expires > Date.now(), 'expired')

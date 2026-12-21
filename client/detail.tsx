@@ -6,7 +6,7 @@ import {
 import type { Target, Change } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead } from './data'
-import { Copy, Dialog, Dropdown, IconButton, Link, Loading, Markdown, More, Notice, timeText, useT } from './ui'
+import { Copy, Dialog, Dropdown, IconButton, Link, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
 import { makeDraft, objectUrl, type Source } from './handoff'
 
 export type Section = 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
@@ -32,7 +32,7 @@ export function DetailPage({ ctx, target, back, section, change }: Props & {
   const sections: Section[] = ['comments', 'reviews', 'inline', 'files', 'checks']
 
   React.useEffect(() => { panel.current?.focus({ preventScroll: true }) }, [!!item])
-  if (detail.error) return <Notice error={detail.error} retry={detail.error === 'account-changed' || detail.error === 'not-connected' ? ctx.refresh : detail.retry} />
+  if (detail.error) return <Notice error={detail.error} retry={retryRead(detail.error, detail.retry, ctx.refresh)} />
   if (!item) return <Loading />
   const handoff = (source: Source) => {
     const draft = makeDraft(t, ctx.status.host, target, item, source)
@@ -146,7 +146,7 @@ function Notes({ ctx, page, section, handoff }: {
       {note.truncated && <p className="bgh-secondary">{t('cut')}</p>}
     </article>)}
     {!page.items.length && !page.loading && !page.error && <p className="bgh-message">{t(section === 'reviews' ? 'noReviews' : 'noComments')}</p>}
-    <More page={page} />
+    <More page={page} refresh={ctx.refresh} />
   </div>
 }
 
@@ -175,14 +175,14 @@ function Files({ ctx, target }: Props) {
   return <div className="bgh-stack">
     {page.items.map((file, index) => <Patch key={file.path} first={!index} file={file} />)}
     {!page.items.length && !page.loading && !page.error && <p className="bgh-message">{t('noFiles')}</p>}
-    <More page={page} />
+    <More page={page} refresh={ctx.refresh} />
   </div>
 }
 
 function Checks({ ctx, target, handoff }: Props & { handoff(s: Source): void }) {
   const t = useT()
   const { value, error, retry } = useRead<'checks'>(ctx.login, { op: 'checks', ...target }, ctx.revision)
-  if (error) return <Notice error={error} retry={retry} />
+  if (error) return <Notice error={error} retry={retryRead(error, retry, ctx.refresh)} />
   if (!value) return <Loading />
   if (!value.length) return <p className="bgh-message">{t('noChecks')}</p>
   return <div className="bgh-stack">

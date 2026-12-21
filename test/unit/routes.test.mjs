@@ -15,7 +15,7 @@ const pr = { kind: 'pr', number: 43, repo }
 const draft = { type: 'newIssue', repo, title: 'A title', body: '问题描述\n\n- [ ] reproduce' }
 const pull = { type: 'newPull', repo, title: 'Improve search', body: '', base: 'main', head: 'fork:feature', draft: true }
 const merge = { type: 'merge', ...pr, sha, base: 'main', method: 'squash' }
-const review = { type: 'review', ...pr, sha, body: 'Please add tests.', event: 'REQUEST_CHANGES' }
+const review = { type: 'review', ...pr, sha, base: 'main', body: 'Please add tests.', event: 'REQUEST_CHANGES' }
 const issueData = {
   number: issue.number, repository_url: 'https://api.github.com/repos/' + repo,
   title: 'Current title', body: '', created_at: updatedAt, updated_at: updatedAt, state: 'open',
@@ -122,13 +122,13 @@ test('a rejected GitHub credential invalidates the cached identity without retur
   let loggedIn = true
   const { submit, calls } = mount(t, {
     auth: () => loggedIn ? signedIn('lin') : response({ hosts: {} }),
-    read: () => ({ code: 1, stderr: 'PRIVATE (HTTP 401)' }),
+    read: () => { loggedIn = false; return { code: 1, stderr: 'PRIVATE (HTTP 401)' } },
   })
   assert.equal((await submit({ op: 'status' })).value.login, 'lin')
-  loggedIn = false
   assert.deepEqual(await submit({ op: 'detail', ...issue }), failure('not-connected'))
   assert.equal((await submit({ op: 'status' })).value.login, null)
-  assert.equal(calls.filter(call => call.args[0] === 'auth').length, 2)
+  assert.equal(calls.filter(call => call.args[0] === 'auth').length, 3)
+  assert.equal(calls.filter(call => call.args[0] === 'api').length, 1)
 })
 
 test('read-only and action-specific policy apply before previews and allow independent read operations', async t => {
@@ -378,6 +378,71 @@ test('bounded concurrency reports busy and releases slots after the requests fin
   assert.deepEqual(await busy.json(), failure('busy'))
   wait.resolve(signedIn('lin'))
   assert.ok((await Promise.all(pending)).every(result => result.ok))
+  assert.equal(calls.length, 1, 'all overlapping clients share the live probe')
   assert.equal((await submit({ op: 'status' })).ok, true)
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2, 'a new panel rechecks the active account')
+})
+
+test('cached identity cannot expose a different active account’s data or authorize its previews', async t => {
+  let login = 'lin'
+  const { submit, preview, calls } = mount(t, { auth: () => signedIn(login) })
+  assert.equal((await submit({ op: 'status' })).value.login, 'lin')
+  login = 'mira'
+  for (const request of [{ op: 'repos', query: '', page: 1 }, { op: 'detail', ...issue },
+    { op: 'notes', ...issue, section: 'comments', page: 1 }]) {
+    assert.deepEqual(await submit(request), failure('account-changed'))
+  }
+  assert.deepEqual(await preview(draft), failure('account-changed'))
+  assert.equal(calls.some(({ args }) => args[0] === 'api'), false)
+  assert.equal((await submit({ op: 'status' })).value.login, 'mira')
+})
+
+test('rejects missing and redirected repository identities on confirmation, even for an unchanged number', async t => {
+  let data
+  const { prepare, preview, confirm, writes } = mount(t, { read: () => response(data) })
+  for (const [mutation, original, mismatch] of [
+    [{ ...issue, type: 'comment', body: 'x' }, issueData, { repository_url: undefined }],
+    [{ ...issue, type: 'state', state: 'closed', updatedAt }, issueData, { repository_url: 'https://other.test/repos/' + repo }],
+    [merge, pullData, { base: { ref: 'main' } }],
+    [merge, pullData, { repository_url: 'https://api.github.com/repos/other/code' }],
+    [review, pullData, { pull_request: {} }],
+  ]) {
+    data = original
+    const { ticket } = await prepare(mutation)
+    data = { ...original, ...mismatch }
+    assert.deepEqual(await confirm(ticket), failure('conflict'))
+    assert.deepEqual(await preview(mutation), failure('conflict'))
+  }
+  assert.equal(writes().length, 0)
+})
+
+test('changed merge risk, PR source name and review target require another preview', async t => {
+  let data
+  const { prepare, preview, confirm, writes } = mount(t, { read: () => response(data) })
+  for (const [mutation, change] of [
+    [merge, { mergeable_state: 'unstable' }], [merge, { mergeable_state: 'unknown' }],
+    [merge, { head: { sha, ref: 'new' } }], [review, { head: { sha, ref: 'new' } }],
+    [review, { base: { ...pullData.base, ref: 'other' } }],
+  ]) {
+    data = { ...pullData, mergeable_state: 'clean' }
+    const { ticket } = await prepare(mutation)
+    data = { ...data, ...change }
+    assert.deepEqual(await confirm(ticket), failure('conflict'))
+  }
+  data = { ...pullData, user: { login: 'LIN' } }
+  assert.deepEqual(await preview({ ...review, event: 'APPROVE' }), failure('self-review'))
+  assert.deepEqual(await preview(review), failure('self-review'))
+  assert.equal((await preview({ ...review, event: 'COMMENT' })).ok, true)
+  assert.equal(writes().length, 0)
+})
+
+test('redacted label sets cannot overwrite original labels, but edits to unrelated fields are safe', async t => {
+  const edit = { ...issue, type: 'edit', updatedAt }
+  const { preview, writes } = mount(t, {
+    read: () => response({ ...issueData, labels: [{ name: '[REDACTED]' }] }),
+  })
+  assert.deepEqual(await preview({ ...edit, labels: [] }), failure('conflict'))
+  assert.deepEqual(await preview({ ...edit, labels: ['[REDACTED]'] }), failure('validation'))
+  assert.equal((await preview({ ...edit, body: 'Edit elsewhere.' })).ok, true)
+  assert.equal(writes().length, 0)
 })

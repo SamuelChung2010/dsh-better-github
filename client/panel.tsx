@@ -96,7 +96,9 @@ export function Panel(props: PanelProps) {
         <Notice error="differentHost" />
       </div> : status?.login ? <Browser key={JSON.stringify([workspaceId, status.login, status.host])}
         {...props} incoming={incoming} status={status} workspaceId={workspaceId} locale={locale} refresh={refresh} />
-        : <div className="bgh-page"><div className="bgh-heading"><h1>{t('panel')}</h1></div>
+        : <div className="bgh-page"><div className="bgh-heading">{incoming &&
+          <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={props.returnToSession}>{t('backSession')}</Button>}
+          <h1>{t('panel')}</h1></div>
           {access.error ? <><Notice error={access.error} retry={refresh} />
             {access.error === 'gh-missing' && <Link href="https://cli.github.com/">{t('install')}</Link>}</>
             : status ? <Connect host={status.host} retry={refresh} /> : <Loading />}
@@ -198,7 +200,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
       </div>
     </div>}
     {dialog === 'account' && <Account status={status} close={close} refresh={refresh} />}
-    {dialog === 'repo' && <RepositoryPicker status={status} current={repo} close={close} select={name => {
+    {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} current={repo} close={close} select={name => {
       if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind })
       close()
     }} />}
@@ -274,7 +276,7 @@ function Catalog({ nav, ctx, update, open }: {
         </Button></li>
       })}
     </ul>
-    <More page={page} />
+    <More page={page} refresh={ctx.refresh} />
     {!page.items.length && !page.loading && !page.error && <div className="bgh-empty">
       {state !== 'open' || filter !== 'all' || term ? <>
         <p>{t('noResults')}</p>

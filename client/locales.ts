@@ -188,6 +188,10 @@ const strings = {
   busy: ['请求过多，请稍后重试。', 'Too many requests. Try again shortly.'],
   timeout: ['请求超时，请检查网络后重试。', 'Request timed out. Check the connection and retry.'],
   network: ['无法连接 GitHub，请检查网络或代理。', 'Cannot reach GitHub. Check your network or proxy.'],
+  hostForbidden: ['需要 DSH 所有者权限才能访问 GitHub。', 'GitHub requires a DSH owner session.'],
+  'self-review': ['不能批准自己的拉取请求或要求自己修改。', 'You cannot approve or request changes on your own pull request.'],
+  copyDraft: ['复制草稿', 'Copy draft'],
+  checkLatest: ['关闭并刷新', 'Close and refresh'],
   transport: ['无法连接 DSH 插件，请检查插件是否已启用。', 'Cannot reach the DSH plugin. Check that it is enabled.'],
   failed: ['GitHub 请求失败，请重试或在 GitHub 中查看。', 'GitHub request failed. Retry or check GitHub.'],
 } as const

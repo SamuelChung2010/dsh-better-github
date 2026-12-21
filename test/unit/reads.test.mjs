@@ -9,7 +9,7 @@ const pr = { ...issue, kind: 'pr' }
 const list = { op: 'list', repo, kind: 'issue', state: 'open', sort: 'updated', filter: 'all', query: '', page: 1 }
 const stamp = '2026-10-04T15:00:00Z'
 const rawIssue = {
-  repository_url: 'https://api.github.com/repos/Sample/widgets',
+  repository_url: 'https://github.example.org/api/v3/repos/Sample/widgets',
   number: 42, title: 'Fix navigation', body: '  first\nlast\n', user: { login: 'abc', email: 'hidden' },
   labels: [{ name: 'bug', color: '333333' }, 'help wanted'], assignees: [{ login: 'dev_1' }],
   created_at: stamp, updated_at: stamp, state: 'open', comments: 3, extra: 'hidden',
@@ -128,7 +128,7 @@ test('detail validates repository, number and kind before it can back a write pr
   await assert.rejects(fake({ ...rawIssue, pull_request: {} }).read(issueRequest), { code: 'not-found' })
   await assert.rejects(fake({ ...rawIssue, number: 9 }).read(issueRequest), { code: 'gh-bad-json' })
   await assert.rejects(fake({ ...rawPr, head: { sha: 'bad' } }).read({ op: 'detail', ...pr }), { code: 'gh-bad-json' })
-  const moved = { ...rawIssue, repository_url: 'https://api.github.com/repos/another/project' }
+  const moved = { ...rawIssue, repository_url: 'https://github.example.org/api/v3/repos/another/project' }
   await assert.rejects(fake(moved).read(issueRequest), { code: 'conflict' })
   await assert.rejects(fake({ total_count: 1, items: [moved] }).read(list), { code: 'conflict' })
   await assert.rejects(fake({ total_count: 1, items: [rawIssue] }).read({ ...list, kind: 'pr' }), { code: 'not-found' })
@@ -189,6 +189,10 @@ test('checks respect the configured host, keep pending/failure JSON and discard 
     const client = fake({ code, stdout: JSON.stringify([data]), stderr: '' })
     assert.deepEqual(await client.read(request), [data])
     assert.deepEqual(client.calls, [['pr', 'checks', '42', '--repo', 'github.example.org/sample/widgets', '--json', 'name,workflow,state,bucket,link']])
+  }
+  for (const state of ['NEUTRAL', 'SKIPPED']) {
+    const cli = fake({ code: 0, stderr: '', stdout: JSON.stringify([{ name: 'skipped', state, bucket: 'pass' }]) })
+    assert.equal((await cli.read(request))[0].bucket, 'skipping')
   }
   const links = ['javascript:alert(1)', 'http://example.net', 'https://user:secret@ci.example.net/', 'https://site.com/?token=opaque']
   const checks = links.map(link => ({ name: 'Test', state: 'NEW', link, bucket: 'unrecognized' }))

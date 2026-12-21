@@ -42,8 +42,8 @@ export function Account({ status, close, refresh }: { status: Status; close(): v
   </Dialog>
 }
 
-export function RepositoryPicker({ status, current, select, close }: {
-  status: Status; current: string; select(name: string): void; close(): void
+export function RepositoryPicker({ status, current, select, close, refresh }: {
+  status: Status; current: string; select(name: string): void; close(): void; refresh(): void
 }) {
   const t = useT()
   const [text, setText] = React.useState('')
@@ -69,6 +69,6 @@ export function RepositoryPicker({ status, current, select, close }: {
       {items.map(item => row(item.name, [t(item.private ? 'private' : 'public'), item.description].filter(Boolean).join(' · ')))}
     </ul>
     {!page.loading && !page.error && !items.length && !(home && !term) && <div className="bgh-message">{t('noResults')}</div>}
-    <More page={page} />
+    <More page={page} refresh={refresh} />
   </Dialog>
 }

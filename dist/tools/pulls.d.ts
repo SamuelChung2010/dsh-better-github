@@ -1,5 +1,8 @@
+/** Issue and pull-request tools. Inputs to writes already include their approved targets. */
+import { type GhOptions } from '../gh.js';
 import type { ToolDefinitionLike, ToolErrorValue } from '../types.js';
 import { type ToolRuntime } from './shared.js';
+type Args = Record<string, unknown>;
 export declare function prTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function issueTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function prCreateTool(runtime: ToolRuntime): ToolDefinitionLike;
@@ -29,8 +32,19 @@ export type ReviewCommentsResult = {
  * @returns normalized comments, or a canonical error value.
  */
 export declare function parseReviewComments(raw: unknown): ReviewCommentsResult;
+/** Retargeting a PR can change the entire diff while preserving the head SHA. */
+export declare function readRevision(args: Args, opts: GhOptions, merge: boolean): Promise<{
+    nodeId: string | undefined;
+    headSha: string;
+    head: string;
+    headRepo: string | undefined;
+    base: string;
+    author: string | undefined;
+    mergeStatus: string | undefined;
+}>;
 export declare function prReviewTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function prCommentTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function prMergeTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function issueCreateTool(runtime: ToolRuntime): ToolDefinitionLike;
 export declare function issueUpdateTool(runtime: ToolRuntime): ToolDefinitionLike;
+export {};

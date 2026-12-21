@@ -45,6 +45,7 @@ async function mount(t, responses = {}, configure) {
       const run = responses[data.op] ?? defaults[data.op]
       assert.notEqual(run, undefined, 'unexpected request ' + data.op)
       const out = typeof run === 'function' ? await run(data, options.signal) : run
+      if (out instanceof Response) return out
       return { json: async () => out?.ok === false ? out : { ok: true, value: out } }
     } catch (error) { failures.push(error); throw error }
   } }, true)
@@ -249,7 +250,14 @@ test('losing a confirmation response preserves the text and locks resubmission e
   assert.match(get('[role=alert]').textContent, /未能确认写入结果/u)
   assert.equal(get('textarea').value, 'Please inspect.')
   await input(get('textarea'), 'Please inspect this.')
-  assert.equal(control('预览操作').disabled, true)
+  assert.equal(control('预览操作'), undefined)
+  assert.ok(control('复制草稿'))
+  await click('关闭并刷新')
+  await click('继续编辑')
+  assert.equal(get('textarea').value, 'Please inspect this.')
+  await click('关闭并刷新')
+  await click('放弃编辑')
+  assert.equal(calls.filter(x => x.op === 'status').length, 2)
   assert.equal(calls.filter(x => x.op === 'confirm').length, 1)
 })
 
@@ -272,4 +280,59 @@ test('a side session follows subagent parents to the workspace row and handles m
   host.sessions({ ...rows, c: { ...rows.c, parentId: 'b' } })
   await render()
   assert.equal(calls.filter(x => x.op === 'status').at(-1).workspaceId, 'w2')
+})
+
+test('plain DSH role rejection when following a link offers a way back to the same session', async t => {
+  const { get, calls, click, host } = await mount(t, { status: new Response('forbidden', { status: 403 }) }, h => {
+    h.panel(null)
+    h.references.get('menu').resolve({ sessionId: 'b', url: 'https://github.com/octo-lab/harbor/issues/128' })[0].run()
+  })
+  assert.match(get('[role=alert]').textContent, /DSH 所有者权限/u)
+  await click('返回会话')
+  assert.equal(host.selections.at(-1), null)
+  assert.deepEqual(calls.map(x => x.op), ['status'])
+})
+
+test('conflicting edits can be copied before refreshing and cannot silently replace newer text', async t => {
+  const { get, click, input, control, calls } = await mount(t, {
+    detail: { ...issue, labels: ['[REDACTED]'] },
+    preview: { ok: false, code: 'conflict' },
+  })
+  await click(get('.bgh-row'))
+  await click('更多操作')
+  await click('编辑')
+  assert.equal(control('移除 [REDACTED]'), undefined)
+  await input(get('textarea'), 'Keep my changes')
+  await click('预览操作')
+  assert.match(get('[role=alert]').textContent, /内容已改变/u)
+  await input(get('textarea'), 'Keep my changes too')
+  assert.equal(control('预览操作'), undefined)
+  await click('复制草稿')
+  await click('关闭并刷新')
+  await click('放弃编辑')
+  assert.equal(calls.filter(x => x.op === 'confirm').length, 0)
+  assert.equal(calls.filter(x => x.op === 'detail').length, 2)
+})
+
+test('external markdown cannot load images or activate embedded credentials and arbitrary protocols', async t => {
+  const code = 'if (![a,b].includes(x)) break'
+  const body = ['!![img](https://external.example/image)', '```ts', code, '```',
+    '![remote][a]', '[a]: https://external.example/img', '~~~md', '![source](https://example.com)', '~~~'].join('\n')
+  const { get, click, document, window } = await mount(t, { detail: { ...issue, body } })
+  await click(get('.bgh-row'))
+  const rendered = get('.bgh-markdown')
+  assert.ok(rendered.textContent.includes(code))
+  assert.ok(rendered.textContent.includes('![source](https://example.com)'))
+  assert.doesNotMatch(rendered.textContent, /!\[(?:img|remote)\]/u)
+  for (const href of ['file:///private', 'https://user:secret@example.com', 'https://not a link', 'dsh-session:test', 'https://ok.test']) {
+    const anchor = document.createElement('a')
+    anchor.setAttribute('href', href)
+    rendered.appendChild(anchor)
+    for (const event of ['click', 'auxclick', 'contextmenu', 'dragstart']) {
+      const attempt = new window.Event(event, { bubbles: true, cancelable: true })
+      anchor.dispatchEvent(attempt)
+      assert.equal(attempt.defaultPrevented, href !== 'https://ok.test', event + ' ' + href)
+    }
+    anchor.remove()
+  }
 })

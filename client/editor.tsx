@@ -6,7 +6,7 @@ import {
 import type { Detail, Target, Mutation, ReviewEvent, MergeMethod, Written, Preview } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead, errorOf, request } from './data'
-import { Dialog, Dropdown, Markdown, More, Notice, Search, useT } from './ui'
+import { Copy, Dialog, Dropdown, Markdown, More, Notice, Search, useT } from './ui'
 import type { Key } from './locales'
 
 export type EditorMode = { type: 'newIssue' | 'newPull' } |
@@ -68,7 +68,7 @@ function operation(repo: string, mode: EditorMode, fields: Fields): Mutation | u
       return body.trim() ? { type: 'comment', ...target, body } : undefined
     case 'review':
       return pull && (event === 'APPROVE' || body.trim())
-        ? { type: 'review', ...target, kind: 'pr', event, body, sha: pull.sha } : undefined
+        ? { type: 'review', ...target, kind: 'pr', event, body, sha: pull.sha, base: pull.base } : undefined
     case 'merge':
       return pull ? { type: 'merge', ...target, kind: 'pr', method, sha: pull.sha, base: pull.base } : undefined
   }
@@ -90,6 +90,7 @@ function Metadata({ login, repo, kind, selected, update }: {
   const [choosing, show] = React.useState(false)
   const [filter, search] = React.useState('')
   const page = usePages<'labels' | 'assignees'>(login, choosing ? { op: kind, repo } : null)
+  if (selected.some(name => name.includes('[REDACTED]'))) return <span className="bgh-quiet">{t(kind)} · {t('cut')}</span>
   const remove = (name: string) => update(selected.filter(item => item !== name))
   const visible = page.items.filter(name => name.toLowerCase().includes(filter.trim().toLowerCase()))
   return <div className="bgh-assign">
@@ -188,11 +189,13 @@ export function Editor({ ctx, repo, mode, close, success }: {
   const repoInfo = useRead<'repository'>(ctx.login, type === 'newPull' ? { op: 'repository', repo } : null)
   const base = baseTouched ? fields.base : repoInfo.value?.defaultBranch ?? ''
   const draft = { ...fields, base }
+  const needsCheck = error === 'unknown-result' || error === 'account-changed' || error === 'not-connected'
+    || (error === 'stale' && 'target' in mode)
   const update = (change: Partial<Fields>) => {
     if (busy) return
     if ('base' in change) touchBase(true)
     set(previous => ({ ...previous, ...change }))
-    if (error !== 'unknown-result') fail(undefined)
+    if (!needsCheck) fail(undefined)
   }
   const mutation = operation(repo, mode, draft)
   const changed = JSON.stringify(fields) !== JSON.stringify(initial)
@@ -215,6 +218,11 @@ export function Editor({ ctx, repo, mode, close, success }: {
     return () => clearTimeout(timer)
   }, [preview])
 
+  function finish() {
+    close()
+    if (needsCheck) ctx.refresh()
+  }
+
   function back() {
     if (busy) return
     if (discard) { ask(false); return }
@@ -224,11 +232,11 @@ export function Editor({ ctx, repo, mode, close, success }: {
       return
     }
     if (changed) ask(true)
-    else close()
+    else finish()
   }
 
   async function submit() {
-    if (!mutation || pending.current || (preview && !ready) || error === 'unknown-result') return
+    if (!mutation || pending.current || (preview && !ready) || needsCheck) return
     const controller = new AbortController()
     pending.current = controller
     lock(true)
@@ -257,16 +265,27 @@ export function Editor({ ctx, repo, mode, close, success }: {
     }
   }
 
+  const draftText = needsCheck ? [
+    needsTitle ? fields.title : '',
+    type === 'newPull' ? fields.head + ' → ' + base : '',
+    metadata && differs(fields.labels, initial.labels) ? t('labels') + ' · ' + (fields.labels.join(', ') || t('removed')) : '',
+    metadata && differs(fields.assignees, initial.assignees) ? t('assignees') + ' · ' + (fields.assignees.join(', ') || t('removed')) : '',
+    fields.body,
+  ].filter(Boolean).join('\n\n') : ''
+
   if (discard) return <Dialog small warning title={t('discard')} close={back} footer={<>
     <Button onClick={back}>{t('continueEditing')}</Button>
-    <Button variant="outline" onClick={close}>{t('discard')}</Button>
+    <Button variant="outline" onClick={finish}>{t('discard')}</Button>
   </>}><p>{t('discardHelp')}</p></Dialog>
 
   return <Dialog title={t(heading)} close={() => { if (!preview || ready) back() }} warning={!!preview && (type === 'merge' || type === 'state')}
-    footer={<>
+    footer={needsCheck ? <>
+      {draftText && <Copy text={draftText} label={t('copyDraft')} />}
+      <Button variant="outline" onClick={back}>{t('checkLatest')}</Button>
+    </> : <>
       <Button disabled={busy} onClick={back}>{t(preview ? 'back' : 'cancel')}</Button>
       <Button key={preview ? 'confirm' : 'prepare'} variant="primary"
-        disabled={!mutation || busy || (!!preview && !ready) || error === 'unknown-result'}
+        disabled={!mutation || busy || (!!preview && !ready)}
         onClick={event => { if (event.detail <= 1) void submit() }}>
         {busy ? t(preview ? 'working' : 'loading') : t(preview ? 'confirm' : 'prepare')}
       </Button>
