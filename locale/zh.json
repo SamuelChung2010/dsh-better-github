@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Better GitHub",
+    "description": "在侧边栏管理 GitHub 议题和拉取请求，查看代码变更、评审和检查结果。把讨论交给智能体，发送前可编辑。需要在本机安装并登录 GitHub CLI。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

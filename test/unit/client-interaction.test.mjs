@@ -1,111 +1,172 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-import React from 'react'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { loadClient } from '../helpers/client-host.mjs'
 
-/**
- * Behavioural test for the composer panel: no dimming layer, and a pointer
- * press anywhere outside the panel closes it.
- */
-async function mount() {
+const repo = 'octo-lab/harbor'
+const status = {
+  login: 'lin', host: 'github.com', accounts: ['lin'], source: 'gh', readOnly: false, allowedActions: ['*'],
+  workspace: { repo, branch: 'fix/focus', remote: 'origin' },
+}
+const issue = {
+  number: 128, title: 'Keep focus', author: 'mira', state: 'open', body: 'Check the editor.',
+  updatedAt: '2026-11-01T00:00:00Z', createdAt: '2026-10-15T00:00:00Z', comments: 1,
+  labels: ['accessibility'], assignees: ['lin'], draft: false,
+}
+const defaults = {
+  status,
+  list: { items: [issue], more: false },
+  detail: issue,
+  notes: { items: [{ id: 4, author: 'ren', body: 'Test the keyboard.' }], more: false },
+}
+
+async function mount(t, responses = {}, configure) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
-  const previous = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
+  const { window } = dom, { document } = window
+  const env = { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
+    navigator: window.navigator, IS_REACT_ACT_ENVIRONMENT: true, requestAnimationFrame: fn => fn() }
+  const saved = new Map()
+  for (const [name, value] of Object.entries(env)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   }
-  globalThis.window = dom.window
-  globalThis.document = dom.window.document
-  Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true })
-
-  const code = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
-  let registration
-  dom.window.__ModuleLoader__ = { load: (module) => { registration = module } }
-  new Function(code)()
-
-  const module = registration.factory((specifier) => {
-    if (specifier === 'react') return React
-    throw new Error(`unexpected require("${specifier}")`)
+  const calls = [], signals = [], failures = []
+  const host = loadClient({ ...env, fetch: async (path, options) => {
+    const { login, data } = JSON.parse(options.body)
+    calls.push(data)
+    signals.push(options.signal)
+    try {
+      assert.equal(path, '/api/dsh-better-github')
+      assert.equal(options.credentials, 'same-origin')
+      assert.equal(options.redirect, 'error')
+      assert.equal(options.headers['x-dsh-better-github'], '1')
+      if (data.op !== 'status') assert.equal(login, 'lin')
+      const run = responses[data.op] ?? defaults[data.op]
+      assert.notEqual(run, undefined, 'unexpected request ' + data.op)
+      const out = typeof run === 'function' ? await run(data, options.signal) : run
+      return { json: async () => out?.ok === false ? out : { ok: true, value: out } }
+    } catch (error) { failures.push(error); throw error }
+  } })
+  host.activate()
+  configure?.(host)
+  const { createRoot } = await import('react-dom/client')
+  const root = createRoot(document.getElementById('root'))
+  let mounted = true
+  const unmount = async () => {
+    if (mounted) await act(async () => root.unmount())
+    mounted = false
+  }
+  t.after(async () => {
+    await unmount()
+    host.dispose()
+    window.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    }
+    if (failures[0]) throw failures[0]
   })
-
-  const slots = []
-  const disposers = []
-  const ctx = {
-    effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose); return dispose },
-    locale: { register: () => {}, bind: () => (key) => key },
-    slots: { inject: (name, factory) => factory(), register: (options, component) => { slots.push({ options, component }); return () => {} } },
-  }
-  module.apply(ctx)
-
-  const root = createRoot(dom.window.document.getElementById('root'))
-  const button = slots.find((entry) => entry.options.name === 'conversation.input.left').component
-  const panel = slots.find((entry) => entry.options.name === 'conversation.input.overlay').component
-  // The shell mounts both seats at once; render them together like it does.
-  await act(async () => {
-    root.render(React.createElement('div', null,
-      React.createElement(button, { sessionId: 's1' }),
-      React.createElement(panel, { sessionId: 's1' })))
+  const render = () => act(async () => root.render(host.render()))
+  await render()
+  const get = selector => document.querySelector(selector)
+  const control = name => [...document.querySelectorAll('button')].find(el =>
+    !el.closest('[hidden]') && (el.getAttribute('aria-label') === name || el.textContent === name))
+  const click = name => act(async () => {
+    const el = typeof name === 'string' ? control(name) : name
+    assert.ok(el, 'Missing button ' + name)
+    el.click()
   })
-  return {
-    dom,
-    root,
-    async restore() {
-      for (const dispose of disposers.reverse()) {
-        try { dispose() } catch { /* already gone */ }
-      }
-      await act(async () => { root.unmount() })
-      globalThis.window = previous.window
-      globalThis.document = previous.document
-      if (previous.navigator !== undefined) Object.defineProperty(globalThis, 'navigator', { value: previous.navigator, configurable: true })
-    },
-  }
+  const input = (el, value) => act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set
+    setter.call(el, value)
+    el.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  return { calls, signals, get, host, click, input, unmount, render, control, document, window }
 }
 
-/** Dispatch a bubbling pointer press. */
-function press(dom, target) {
-  const event = new dom.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true })
-  return act(async () => { target.dispatchEvent(event) })
-}
-
-test('clicking outside the panel closes it, clicking inside keeps it open', async () => {
-  const { dom, restore } = await mount()
-  try {
-    const trigger = dom.window.document.querySelector('.ghp-trigger')
-    assert.ok(trigger, 'the composer button must render')
-    await act(async () => { trigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-    assert.ok(dom.window.document.querySelector('.ghp-panel'), 'the panel opens on click')
-
-    // A click inside the panel must not close it.
-    await press(dom, dom.window.document.querySelector('.ghp-panel .ghp-head'))
-    assert.ok(dom.window.document.querySelector('.ghp-panel'), 'an inside press keeps the panel open')
-
-    // A press on the conversation behind it closes the panel.
-    await press(dom, dom.window.document.getElementById('root'))
-    assert.equal(dom.window.document.querySelector('.ghp-panel'), null, 'an outside press closes the panel')
-
-    // No dimming layer is rendered at any point.
-    assert.equal(dom.window.document.querySelector('.ghp-backdrop'), null)
-  } finally {
-    await restore()
-  }
+test('opening the main panel uses the workspace retaining mainView and aborts reads on unmount', async t => {
+  const { calls, signals, unmount } = await mount(t, { list: () => new Promise(() => {}) })
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list'])
+  assert.equal(calls[0].workspaceId, 'w2')
+  assert.equal(calls[1].repo, repo)
+  assert.equal(signals[1].aborted, false)
+  await unmount()
+  assert.ok(signals.every(signal => signal.aborted))
 })
 
-test('Escape closes the panel', async () => {
-  const { dom, restore } = await mount()
-  try {
-    const trigger = dom.window.document.querySelector('.ghp-trigger')
-    await act(async () => { trigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
-    assert.ok(dom.window.document.querySelector('.ghp-panel'))
-    await act(async () => {
-      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-    assert.equal(dom.window.document.querySelector('.ghp-panel'), null)
-  } finally {
-    await restore()
-  }
+test('signed-out, missing and environment-based gh never offer credential collection', async t => {
+  const { calls, get, click, host, render } = await mount(t, { status: { ...status, login: null } })
+  assert.equal(get('input, textarea'), null)
+  assert.match(get('main').textContent, /gh auth login --hostname github.com --web/u)
+  host.locale('en')
+  await render()
+  assert.match(get('main').textContent, /Connect GitHub/u)
+  await click('Refresh')
+  assert.deepEqual(calls.map(x => x.refresh), [false, true])
+})
+
+test('a read-only user sees the list and discussion, and can create a draft without sending', async t => {
+  const { calls, get, host, click, control } = await mount(t, { status: { ...status, readOnly: true } })
+  assert.equal(control('新建议题'), undefined)
+  await click(get('.bgh-row'))
+  assert.equal(control('更多操作'), undefined)
+  assert.equal(control('添加评论'), undefined)
+  await click('交给智能体')
+  assert.equal(host.starts.length, 1)
+  const { id, prompt, whenDraftExists } = host.starts[0]
+  assert.equal(id, 'w2')
+  assert.equal(whenDraftExists, 'append')
+  assert.match(prompt, /https:\/\/github\.com\/octo-lab\/harbor\/issues\/128/u)
+  assert.match(prompt, /> Test the keyboard\./u)
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list', 'detail', 'notes'])
+})
+
+test('draft fallback is copyable when no session matches, without silently choosing the first workspace', async t => {
+  const { get, host, click, control } = await mount(t, {}, h => h.workspaces([
+    { workspaceId: 'w1', sessionIds: [] }, { workspaceId: 'w3', sessionIds: [] },
+  ]))
+  await click(get('.bgh-row'))
+  await click('把这条评论交给智能体')
+  assert.equal(host.starts.length, 0)
+  assert.ok(control('复制'))
+  assert.equal(control('在会话中打开'), undefined)
+  assert.match(get('[role=dialog] pre').textContent, /> Test the keyboard\./u)
+})
+
+test('preview freezes submitted content and returning to edits revokes the ticket', async t => {
+  let release
+  const { calls, get, click, control, input } = await mount(t, {
+    preview: ({ mutation }) => new Promise(resolve => { release = () => resolve({ ticket: 'one', mutation, login: 'lin', host: 'github.com' }) }),
+    dismiss: () => null,
+  })
+  await click('新建议题')
+  await input(get('input[aria-label="标题"]'), 'Editor title')
+  await input(get('textarea'), 'Hello')
+  await click('预览操作')
+  assert.ok(get('[role=dialog] [inert]'))
+  await act(async () => release())
+  assert.equal(control('确认操作').disabled, true)
+  await click('确认操作')
+  assert.equal(calls.at(-1).op, 'preview')
+  await click('返回')
+  assert.deepEqual(calls.at(-1), { op: 'dismiss', ticket: 'one' })
+  assert.equal(get('textarea').value, 'Hello')
+})
+
+test('an asynchronous default branch does not discard a title typed first', async t => {
+  let release
+  const { get, click, input } = await mount(t, {
+    repository: () => new Promise(resolve => { release = () => resolve({ defaultBranch: 'trunk' }) }),
+    list: { items: [], more: false },
+  })
+  await click('拉取请求')
+  await click('新建拉取请求')
+  await input(get('input[aria-label="标题"]'), 'Work in progress')
+  await act(async () => release())
+  assert.equal(get('input[aria-label="目标分支"]').value, 'trunk')
+  assert.equal(get('input[aria-label="来源分支"]').value, 'fix/focus')
+  assert.equal(get('input[aria-label="标题"]').value, 'Work in progress')
+  await input(get('input[aria-label="目标分支"]'), '')
+  assert.equal(get('input[aria-label="目标分支"]').value, '')
 })

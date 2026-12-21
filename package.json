@@ -1,33 +1,29 @@
 {
-  "name": "dsh-gh",
-  "version": "0.1.0",
-  "description": "GitHub for DeepSeek Harness: sign in with GitHub, then work with pull requests, commits, pushes, and any repository the account can see.",
+  "name": "dsh-better-github",
+  "version": "0.3.0",
+  "description": "Native GitHub issues, pull requests and approval-gated agent tools for DeepSeek Harness.",
   "license": "MIT",
-  "author": "Ethan Qin",
-  "homepage": "https://github.com/contraliz/dsh-gh#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/contraliz/dsh-gh.git"
-  },
-  "bugs": {
-    "url": "https://github.com/contraliz/dsh-gh/issues"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
+  "author": "DSH Better GitHub contributors",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js",
     "./client": "./lib/client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
     "dist",
     "lib",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "locale",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md"
   ],
   "keywords": [
     "dsh",
@@ -35,7 +31,7 @@
     "deepseek-harness",
     "github",
     "pull-requests",
-    "oauth",
+    "issues",
     "git"
   ],
   "engines": {
@@ -48,25 +44,37 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-locale"
       ]
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node scripts/build-client.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json",
     "test": "node --test test/unit/*.test.mjs",
     "test:e2e": "node --test test/e2e/*.test.mjs",
-    "test:all": "node --test test/unit/*.test.mjs test/e2e/*.test.mjs"
+    "test:all": "npm run build && node --test test/unit/*.test.mjs test/e2e/*.test.mjs",
+    "test:visual": "node test/visual/dsh.mjs",
+    "test:compat": "node --test test/compat/installed-tools.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "jsdom": "^30.1.3",
+    "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3"
-  }
+  },
+  "contributors": [
+    "Ethan Qin (original dsh-gh)"
+  ],
+  "icon": "./icon.svg"
 }

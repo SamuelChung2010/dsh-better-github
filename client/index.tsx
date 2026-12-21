@@ -1,0 +1,53 @@
+/** The sidebar owns the launcher, keyboard behavior, active state and pinning. */
+import * as React from 'react'
+import { IconBranchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { dictionaries, type Translate } from './locales'
+import { Panel, type Navigation } from './panel'
+
+const id = 'dsh-better-github'
+export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
+
+interface Context {
+  slots: {
+    register<P>(spec: {
+      name: string; id?: string; key?: string; locale: string; order?: number
+      label?(): string; inject?(): object
+    }, component: React.ComponentType<P>): () => void
+    inject(name: string, create: () => () => void): unknown
+  }
+  locale: { register(ns: string, values: typeof dictionaries): () => void; bind(ns: string): Translate }
+  uiWorkspace: { startSession(id: string, options: { prompt: string; whenDraftExists: 'append' }): void }
+  layout: { panelInfo: { getSnapshot(): { activePanelId: string | null } }; selectPanel(id: string | null): void }
+  effect(fn: () => () => void, label: string): unknown
+}
+
+function Launcher({ size }: { size: number }) {
+  return <IconBranchOutlineRegular size={size} />
+}
+
+export function apply(ctx: Context) {
+  ctx.effect(() => ctx.locale.register(id, dictionaries), id + ': translations')
+  const t = ctx.locale.bind(id)
+  let navigation: Navigation | undefined
+  ctx.slots.inject('main', () => {
+    const release = ctx.slots.register({
+      name: 'main', key: id, locale: id,
+      inject: () => ({
+        hooks: { locale: ctx.locale },
+        restore: () => navigation,
+        remember: (value: Navigation) => { navigation = value },
+        start: (workspaceId: string, prompt: string) => {
+          ctx.uiWorkspace.startSession(workspaceId, { prompt, whenDraftExists: 'append' })
+        },
+      }),
+    }, Panel)
+    return () => {
+      if (ctx.layout.panelInfo.getSnapshot().activePanelId === id) ctx.layout.selectPanel(null)
+      navigation = undefined
+      release()
+    }
+  })
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+    name: 'sidebar.panellist', id, locale: id, order: 30, label: () => t('panel'),
+  }, Launcher))
+}

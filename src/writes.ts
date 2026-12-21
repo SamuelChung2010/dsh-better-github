@@ -105,7 +105,10 @@ function verifyCurrent(m: Mutation & Target, detail: Detail): void {
   }
   if (m.type === 'merge' || m.type === 'review') {
     check(detail.state === 'open' && detail.pull?.sha === m.sha, 'conflict')
-    if (m.type === 'merge') check(!detail.draft && detail.pull.base === m.base && detail.pull.mergeable !== false, 'conflict')
+    if (m.type === 'merge') {
+      check(!detail.draft && detail.pull.base === m.base && detail.pull.mergeable !== false, 'conflict')
+      check(!['blocked', 'dirty', 'behind', 'draft'].includes(detail.pull.mergeStatus), 'blocked')
+    }
   }
 }
 
@@ -189,21 +192,25 @@ export class WritePreviews {
     check(actionAllowed(this.config, action), 'read-only')
   }
 
-  async #inspect(m: Mutation, options: GhOptions): Promise<string | undefined> {
+  async #inspect(m: Mutation, options: GhOptions): Promise<Detail | undefined> {
     if (!('number' in m)) return
     const { repo, kind, number } = m
     const detail = await readGitHub({ op: 'detail', repo, kind, number }, options) as Detail
     verifyCurrent(m, detail)
-    return detail.title
+    return detail
   }
 
   async prepare(login: string, mutation: Mutation, options: GhOptions): Promise<Preview> {
     const m = structuredClone(mutation)
     this.#check(m)
-    const title = await this.#inspect(m, options)
+    const detail = await this.#inspect(m, options)
     options.signal?.throwIfAborted()
     this.#clearExpired()
-    const preview = { ticket: randomUUID(), expires: Date.now() + LIFETIME, login, host: this.config.host, mutation: m, title }
+    const preview: Preview = {
+      ticket: randomUUID(), expires: Date.now() + LIFETIME, login,
+      host: this.config.host, mutation: m, title: detail?.title,
+      head: detail?.pull?.head, mergeStatus: detail?.pull?.mergeStatus,
+    }
     if (this.#pending.size >= MAX_PENDING) this.dismiss(this.#pending.keys().next().value!)
     const timer = setTimeout(() => this.dismiss(preview.ticket), LIFETIME).unref()
     this.#pending.set(preview.ticket, { preview, timer })

@@ -1,0 +1,96 @@
+import * as React from 'react'
+import type { Page, PanelParams, PanelResults, ResponseData } from '../src/contracts'
+import { errorKey, type Key } from './locales'
+
+type Operation = keyof PanelParams
+type Query<K extends Operation> = { op: K } & PanelParams[K]
+type PageOp = 'list' | 'repos' | 'notes' | 'files' | 'labels' | 'assignees'
+type Row<K extends PageOp> = PanelResults[K]['items'][number]
+
+function rowId(item: Row<PageOp>) {
+  return typeof item === 'string' ? item : 'number' in item ? item.number
+    : 'id' in item ? item.id : 'path' in item ? item.path : item.name
+}
+
+export class PanelError extends Error {
+  constructor(readonly key: Key) { super(key) }
+}
+
+export function errorOf(error: unknown): Key {
+  return error instanceof PanelError ? error.key : 'transport'
+}
+
+/** Connection supplies the authenticated cookie/desktop transport. Never keep a token in the client. */
+export async function request<K extends Operation>(login: string | undefined, data: Query<K>, signal?: AbortSignal): Promise<PanelResults[K]> {
+  const uncertain = data.op === 'confirm'
+  let payload: ResponseData
+  try {
+    const response = await fetch('/api/dsh-better-github', {
+      method: 'POST', signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      headers: { 'content-type': 'application/json', 'x-dsh-better-github': '1' },
+      body: JSON.stringify({ login, data }),
+    })
+    payload = await response.json() as ResponseData
+    if (payload?.ok !== true && payload?.ok !== false) throw new Error()
+  } catch {
+    throw new PanelError(uncertain ? 'unknown-result' : 'transport')
+  }
+  if (!payload.ok) throw new PanelError(errorKey(payload.code))
+  return payload.value as PanelResults[K]
+}
+
+interface Load<T> { key: string; value?: T; error?: Key }
+
+/** The key includes scope and user. Old data is never painted under a new identity. */
+export function useRead<K extends Operation>(login: string | undefined, data: Query<K> | null, revision = 0) {
+  const [state, setState] = React.useState<Load<PanelResults[K]>>()
+  const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
+  const key = JSON.stringify([login, data, revision, attempt])
+  React.useEffect(() => {
+    if (!data) return
+    const controller = new AbortController()
+    request<K>(login, data, controller.signal).then(
+      value => { if (!controller.signal.aborted) setState({ key, value }) },
+      error => { if (!controller.signal.aborted) setState({ key, error: errorOf(error) }) },
+    )
+    return () => controller.abort()
+  }, [key])
+  return { ...(state?.key === key ? state : {}), retry }
+}
+
+/** A single page at a time, merging by stable identity to tolerate a moving search index. */
+export function usePages<K extends PageOp>(
+  login: string, query: Omit<Query<K>, 'page'> | null, revision = 0,
+) {
+  type Group = { key: string; page: number; data: Page<Row<K>> }
+  const key = JSON.stringify([login, query, revision])
+  const [previous, setPrevious] = React.useState<Group>()
+  if (previous && previous.key !== key) setPrevious(undefined)
+  const group = previous?.key === key ? previous : undefined
+  const page = group?.page ?? 1
+  const next = useRead<K>(login, query ? { ...query, page } as Query<K> : null, revision)
+  const entries = React.useMemo(() => {
+    const rows = new Map<string | number, Row<K>>()
+    for (const item of [...(group?.data.items ?? []), ...(next.value?.items ?? [])]) {
+      rows.set(rowId(item), item)
+    }
+    return Array.from(rows.values())
+  }, [group, next.value])
+  return {
+    items: entries, error: next.error, retry: next.retry, incomplete: next.value?.incomplete || group?.data.incomplete,
+    loading: !!query && !next.value && !next.error, more: !!next.value?.more,
+    load: () => {
+      if (next.value?.more) setPrevious({ key, data: { ...next.value, items: entries }, page: page + 1 })
+    },
+  }
+}
+
+export function useDebounce(text: string, delay = 350, scope = ''): string {
+  const [state, setTerm] = React.useState({ text, scope })
+  if (scope !== state.scope) setTerm({ text, scope })
+  React.useEffect(() => {
+    const timer = setTimeout(() => setTerm({ text, scope }), delay)
+    return () => clearTimeout(timer)
+  }, [text, delay, scope])
+  return state.text.trim()
+}

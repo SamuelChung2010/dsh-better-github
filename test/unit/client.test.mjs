@@ -1,121 +1,54 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import vm from 'node:vm'
-import React from 'react'
 import { renderToString } from 'react-dom/server'
+import { loadClient, pluginId } from '../helpers/client-host.mjs'
 
-/** Load the browser bundle the way the DSH module loader does. */
-function loadBundle() {
-  const code = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
-  let registration
-  const appended = []
-  const sandbox = {
-    window: { __ModuleLoader__: { load: (module) => { registration = module } } },
-    document: {
-      querySelector: () => null,
-      createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
-      head: { appendChild: (tag) => { appended.push(tag) } },
-    },
-    setInterval: () => 1,
-    clearInterval: () => {},
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    fetch: async () => { throw new Error('no host in this test') },
-    console,
-  }
-  vm.runInNewContext(code, sandbox)
-  assert.ok(registration, 'the bundle must call window.__ModuleLoader__.load()')
-  const module = registration.factory((specifier) => {
-    if (specifier === 'react') return React
-    throw new Error(`unexpected require("${specifier}")`)
-  })
-  return { registration, module, appended }
-}
-
-/** A fake client context that records slot registrations. */
-function fakeContext() {
-  const slots = []
-  const effects = []
-  const ctx = {
-    effect(fn, label) {
-      effects.push(label)
-      return fn()
-    },
-    locale: {
-      register: () => {},
-      bind: () => (key) => key,
-    },
-    slots: {
-      inject(name, factory) { return factory() },
-      register(options, component) {
-        slots.push({ options, component })
-        return () => {}
-      },
-    },
-  }
-  return { ctx, slots, effects }
-}
-
-test('the bundle registers the composer button, overlay, and settings card', () => {
-  const { registration, module, appended } = loadBundle()
-  assert.equal(registration.id, 'dsh-gh')
-  assert.equal(module.name, 'dsh-gh')
-  assert.deepEqual([...module.inject], ['slots', 'locale'])
-
-  const { ctx, slots, effects } = fakeContext()
-  module.apply(ctx)
-
-  const names = slots.map((entry) => entry.options.name)
-  assert.deepEqual(names, ['conversation.input.left', 'conversation.input.overlay', 'plugins.item'])
-  for (const entry of slots) {
-    assert.equal(typeof entry.component, 'function')
-    assert.equal(typeof entry.options.id, 'string')
-  }
-  assert.ok(effects.some((label) => label.includes('styles')))
-  assert.equal(appended.length, 1, 'the stylesheet is injected once')
+test('DSH loader receives one scoped stylesheet. No composer widget or global styles', () => {
+  const host = loadClient()
+  const css = host.bundle.meta().stylesheets['panel.css'].text()
+  assert.equal(host.bundle.id, pluginId)
+  assert.ok(css.includes('.bgh-panel') && css.includes('var(--dsw-'))
+  assert.doesNotMatch(css, /:root|^(?:body|html|button|input|a|\*)\s*[{,]|@import|url\(/mu)
+  assert.doesNotMatch(css, /#[\da-f]{3,8}\b/iu)
+  host.activate()
+  assert.deepEqual([...host.slots.keys()], ['main', 'sidebar.panellist'])
+  const { entry: main } = host.slots.get('main')
+  const { entry: launcher } = host.slots.get('sidebar.panellist')
+  assert.equal(launcher.id, pluginId)
+  assert.equal(main.key, launcher.id)
+  assert.equal(launcher.label(), 'GitHub')
+  assert.equal(launcher.order, 30)
+  host.dispose()
 })
 
-test('the composer button renders connected and disconnected states', () => {
-  const { module } = loadBundle()
-  const { ctx, slots } = fakeContext()
-  module.apply(ctx)
-  const button = slots.find((entry) => entry.options.name === 'conversation.input.left').component
-
-  const html = renderToString(React.createElement(button, { sessionId: 's1' }))
-  assert.match(html, /<button/)
-  assert.match(html, /ghp-trigger/)
-  assert.match(html, /ghp-dot/)
-  assert.match(html, /composerHint/)
+test('both locales resolve via the host and a cold render only shows loading state', () => {
+  const host = loadClient()
+  host.activate()
+  const { en, zh } = host.dictionary
+  assert.deepEqual(Object.keys(en), Object.keys(zh))
+  assert.ok([...Object.values(en), ...Object.values(zh)].every(text => !!text.trim()))
+  assert.match(renderToString(host.render()), /正在加载/u)
+  host.locale('en')
+  const html = renderToString(host.render())
+  assert.match(html, /Loading/u)
+  assert.doesNotMatch(html, /<input|<textarea|credential|gh auth login|pat_/iu)
+  host.dispose()
 })
 
-test('the panel has no dimming backdrop and closes from a document listener', () => {
-  const code = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
-  assert.equal(code.includes('ghp-backdrop'), false, 'no backdrop layer may remain')
-  assert.equal(code.includes('rgba(1,4,9,.45)'), false, 'no dimming color may remain')
-  assert.match(code, /\.ghp-anchor\{[^}]*pointer-events:none/)
-  assert.match(code, /\.ghp-panel\{[^}]*pointer-events:auto/)
-  assert.match(code, /addEventListener\('pointerdown'/)
-  assert.match(code, /addEventListener\('keydown'/)
-})
-
-test('the overlay stays closed until the button opens it', () => {
-  const { module } = loadBundle()
-  const { ctx, slots } = fakeContext()
-  module.apply(ctx)
-  const panel = slots.find((entry) => entry.options.name === 'conversation.input.overlay').component
-  assert.equal(renderToString(React.createElement(panel, { sessionId: 's1' })), '')
-})
-
-test('the settings card renders a summary and a page view', () => {
-  const { module } = loadBundle()
-  const { ctx, slots } = fakeContext()
-  module.apply(ctx)
-  const card = slots.find((entry) => entry.options.name === 'plugins.item').component
-
-  const summary = renderToString(React.createElement(card, { view: 'summary' }))
-  assert.equal(summary, 'description')
-  const page = renderToString(React.createElement(card, { view: 'page' }))
-  assert.match(page, /ghp-card/)
-  assert.match(page, /disconnected/)
+test('hot disposal drops transient navigation and never closes another active panel', () => {
+  const host = loadClient()
+  host.activate()
+  const props = host.slots.get('main').entry.inject()
+  props.remember({ number: 128 })
+  assert.equal(host.slots.get('main').entry.inject().restore().number, 128)
+  host.panel('other')
+  host.dispose()
+  assert.equal(host.dictionary, undefined)
+  assert.equal(props.restore(), undefined)
+  assert.equal(host.slots.size, 0)
+  assert.deepEqual(host.selections, [])
+  host.activate()
+  host.panel(pluginId)
+  host.dispose()
+  assert.deepEqual(host.selections, [null])
 })

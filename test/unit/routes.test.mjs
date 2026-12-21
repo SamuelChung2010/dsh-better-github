@@ -219,6 +219,19 @@ test('checks expiration again after the final account check', async t => {
   assert.equal(writes().length, 0)
 })
 
+test('a blocked or retargeted pull cannot use an earlier preview to merge', async t => {
+  let data = pullData
+  const { prepare, preview, confirm, writes } = mount(t, { read: () => response(data) })
+  const before = await prepare(merge)
+  assert.equal(before.head, 'patch')
+  data = { ...pullData, mergeable_state: 'blocked' }
+  assert.deepEqual(await confirm(before.ticket), failure('blocked'))
+  assert.deepEqual(await preview(merge), failure('blocked'))
+  data = { ...pullData, base: { ref: 'main', repo: { full_name: 'elsewhere/archive' } } }
+  assert.deepEqual(await preview(merge), failure('conflict'))
+  assert.equal(writes().length, 0)
+})
+
 test('rechecks Issue timestamp, PR head, kind and merge readiness against the latest detail', async t => {
   let data = issueData
   const { prepare, preview, confirm, writes } = mount(t, { read: () => response(data) })

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Better GitHub",
+    "description": "Manage GitHub issues and pull requests from the sidebar. Inspect changes, reviews and checks, or hand a discussion to an agent as an editable draft. Requires GitHub CLI on the host.",
+    "detail": "docs/DETAIL.md"
+  }
+}

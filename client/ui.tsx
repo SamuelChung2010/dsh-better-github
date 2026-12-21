@@ -1,0 +1,150 @@
+import * as React from 'react'
+import {
+  Button, Input, Menu, Modal, MarkdownText, Tooltip, writeClipboard,
+  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
+  IconCopyOutlineRegular, IconSearchOutlineRegular, IconWarningOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { Key, Translate } from './locales'
+
+export const Language = React.createContext<Translate>(key => key)
+export const useT = () => React.useContext(Language)
+
+export function Notice({ error, retry }: { error: Key; retry?(): void }) {
+  const t = useT()
+  return <div role="alert" className="bgh-notice">
+    <IconWarningOutlineRegular size={16} />
+    <span>{t(error)}</span>
+    {retry && <Button size="sm" variant="outline" onClick={retry}>{t('retry')}</Button>}
+  </div>
+}
+
+export function Loading() {
+  return <div role="status" className="bgh-message">{useT()('loading')}</div>
+}
+
+export function More({ page }: { page: { more: boolean; load(): void; loading: boolean; error?: Key; retry(): void; incomplete?: boolean } }) {
+  const t = useT()
+  if (page.error) return <Notice error={page.error} retry={page.retry} />
+  if (page.loading) return <Loading />
+  return <>
+    {page.incomplete && <div role="status" className="bgh-message">{t('incomplete')}</div>}
+    {page.more && <div className="bgh-more"><Button size="sm" variant="outline" onClick={page.load}>{t('more')}</Button></div>}
+  </>
+}
+
+export function IconButton({ label, onClick, children, disabled }: {
+  label: string; onClick(): void; children: React.ReactNode; disabled?: boolean
+}) {
+  return <Tooltip portal side="bottom" delayMs={450} label={label}>
+    <Button size="sm" className="bgh-icon" onClick={onClick} aria-label={label} disabled={disabled}>{children}</Button>
+  </Tooltip>
+}
+
+export function Copy({ text, label, compact }: { text: string; label: string; compact?: boolean }) {
+  const t = useT()
+  const [done, setDone] = React.useState<boolean>()
+  React.useEffect(() => {
+    if (done === undefined) return
+    const timer = setTimeout(() => setDone(undefined), 2000)
+    return () => clearTimeout(timer)
+  }, [done])
+  const click = () => { void writeClipboard(text).then(setDone, () => setDone(false)) }
+  const message = done === undefined ? label : t(done ? 'copied' : 'copyFailed')
+  if (compact) return <IconButton label={message} onClick={click}>
+    {done ? <IconCheckOutlineRegular size={15} /> : <IconCopyOutlineRegular size={15} />}
+  </IconButton>
+  return <Button variant="outline" size="sm" onClick={click}>{message}</Button>
+}
+
+export function Search({ value, label, change, submit, focus = false }: {
+  value: string; label: string; change(value: string): void; submit?(): void; focus?: boolean
+}) {
+  const t = useT()
+  const input = React.useRef<HTMLInputElement>(null)
+  return <div className="bgh-search">
+    <Input type="search" ref={input} icon={<IconSearchOutlineRegular size={14} />} aria-label={label}
+      placeholder={label} value={value} maxLength={200} data-modal-autofocus={focus || undefined}
+      onChange={event => change(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return
+        if (event.key === 'Enter' && submit) { event.preventDefault(); submit() }
+        if (event.key === 'Escape' && value) { event.stopPropagation(); event.preventDefault(); change('') }
+      }} />
+    {value && <IconButton label={t('clear')} onClick={() => { change(''); input.current?.focus() }}>
+      <IconCloseOutlineRegular size={14} />
+    </IconButton>}
+  </div>
+}
+
+export interface Choice<V extends string> {
+  id: V
+  label: string
+  disabled?: boolean
+  danger?: boolean
+  icon?: React.ReactNode
+}
+
+export function Dropdown<V extends string>({ label, value, items, select, trigger, className, disabled }: {
+  label: string; value?: V; items: readonly Choice<V>[]; select(id: V): void
+  trigger?: React.ReactNode; className?: string; disabled?: boolean
+}) {
+  const [open, setOpen] = React.useState(false)
+  const current = items.find(item => item.id === value)?.label
+  return <Menu open={open} onClose={() => setOpen(false)} items={items} selectedId={value} portal autoFocus align="end"
+    onSelect={id => { setOpen(false); select(id as V) }}
+    anchor={<Button size="sm" className={className ?? 'bgh-dropdown'} disabled={disabled}
+      aria-label={current ? label + ' · ' + current : label}
+      aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {trigger ?? <>{current ?? label}<IconChevronDownOutlineRegular size={12} /></>}
+    </Button>} />
+}
+
+export function Dialog({ title, close, children, footer, warning, small }: {
+  title: string; close(): void; children: React.ReactNode; footer?: React.ReactNode; warning?: boolean; small?: boolean
+}) {
+  const t = useT()
+  return <Modal open title={title} closeLabel={t('close')} onClose={close} tone={warning ? 'warning' : undefined}
+    className={small ? 'bgh-dialog bgh-small' : 'bgh-dialog'} contentClassName="bgh-scroll" footer={footer}>
+    <div className="bgh-form">{children}</div>
+  </Modal>
+}
+
+export function Link({ href, children, label }: { href: string; children: React.ReactNode; label?: string }) {
+  return <a className="bgh-link" href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>{children}</a>
+}
+
+/** No remote images or custom protocol navigation from external discussions. */
+function restrictNavigation(event: React.SyntheticEvent) {
+  const anchor = event.target instanceof Element ? event.target.closest('a') : null
+  if (anchor && !/^https?:\/\//iu.test(anchor.getAttribute('href') ?? '')) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+export function Markdown({ text }: { text: string }) {
+  const t = useT()
+  const labels = {
+    code: {
+      copyLabel: t('copy'), copiedLabel: t('copied'),
+      toolbarLabels: { codeLabel: t('code'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') },
+    },
+    footnotes: t('footnotes'),
+  }
+  return <div className="bgh-markdown" onClickCapture={restrictNavigation}
+    onAuxClickCapture={restrictNavigation} onContextMenuCapture={restrictNavigation} onDragStartCapture={restrictNavigation}>
+    <MarkdownText omitHtml labels={labels} text={text.replace(/!\[/gu, '[')} />
+  </div>
+}
+
+export function timeText(value: string, locale: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const diff = Date.now() - date.getTime()
+  if (diff >= 0 && diff < 7 * 86400_000) {
+    const [unit, scale] = diff < 3600_000 ? ['minute', 60_000] as const
+      : diff < 86400_000 ? ['hour', 3600_000] as const : ['day', 86400_000] as const
+    return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-Math.floor(diff / scale), unit)
+  }
+  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(date)
+}

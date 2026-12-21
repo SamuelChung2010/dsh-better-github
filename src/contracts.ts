@@ -138,6 +138,8 @@ export interface Preview {
   mutation: Mutation
   expires: number
   title?: string
+  head?: string
+  mergeStatus?: string
 }
 export interface Written {
   number: number
