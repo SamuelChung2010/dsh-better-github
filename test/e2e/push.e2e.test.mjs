@@ -1,82 +1,27 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ENABLED, REPO, branchName, call, deleteBranch, fixture } from './helpers.mjs'
+import { fixture, repo } from './helpers.mjs'
 
-test('e2e: gh_push_files creates a branch, writes, updates, and deletes files', { skip: !ENABLED }, async () => {
-  const fx = await fixture()
-  const branch = branchName('push')
-  try {
-    // 1. Create the branch from main and add a file in one commit.
-    const created = await call(fx.tools, 'gh_push_files', {
-      repo: REPO,
-      branch,
-      baseBranch: 'main',
-      message: 'e2e: add push.txt',
-      files: [{ path: 'e2e/push.txt', content: 'hello from dsh-gh\n' }],
-    }, fx.exec)
-    assert.equal(created.status, 'ok', JSON.stringify(created))
-    assert.match(created.commit, /^[0-9a-f]{40}$/)
-    assert.equal(created.branch, branch)
-
-    // 2. The file is readable at that branch.
-    const read = await call(fx.tools, 'gh_file', { repo: REPO, path: 'e2e/push.txt', ref: branch }, fx.exec)
-    assert.equal(read.status, 'ok', JSON.stringify(read))
-    assert.equal(read.kind, 'file')
-    assert.equal(read.content, 'hello from dsh-gh\n')
-
-    // 3. Update the same file.
-    const updated = await call(fx.tools, 'gh_push_files', {
-      repo: REPO,
-      branch,
-      message: 'e2e: update push.txt',
-      files: [{ path: 'e2e/push.txt', content: 'updated content\n' }],
-    }, fx.exec)
-    assert.equal(updated.status, 'ok', JSON.stringify(updated))
-    const reread = await call(fx.tools, 'gh_file', { repo: REPO, path: 'e2e/push.txt', ref: branch }, fx.exec)
-    assert.equal(reread.content, 'updated content\n')
-
-    // 4. Add a second file and delete the first in one commit.
-    const mixed = await call(fx.tools, 'gh_push_files', {
-      repo: REPO,
-      branch,
-      message: 'e2e: add second, delete first',
-      files: [
-        { path: 'e2e/second.txt', content: 'second\n' },
-        { path: 'e2e/push.txt', delete: true },
-      ],
-    }, fx.exec)
-    assert.equal(mixed.status, 'ok', JSON.stringify(mixed))
-
-    const deleted = await call(fx.tools, 'gh_file', { repo: REPO, path: 'e2e/push.txt', ref: branch }, fx.exec)
-    assert.equal(deleted.status, 'error', 'a deleted path must not read back')
-    const second = await call(fx.tools, 'gh_file', { repo: REPO, path: 'e2e/second.txt', ref: branch }, fx.exec)
-    assert.equal(second.content, 'second\n')
-
-    // 5. The branch carries exactly the three commits we made.
-    const history = await call(fx.tools, 'gh_commit', { action: 'list', repo: REPO, ref: branch, limit: 10 }, fx.exec)
-    assert.equal(history.status, 'ok', JSON.stringify(history))
-    assert.equal(history.commits[0].message, 'e2e: add second, delete first')
-    assert.equal(history.commits[1].message, 'e2e: update push.txt')
-    assert.equal(history.commits[2].message, 'e2e: add push.txt')
-  } finally {
-    await deleteBranch(branch, fx.token)
-    fx.restore()
-  }
+// The actual isolated git transport is exercised by test/unit/git.test.mjs.
+test('profile policy blocks push, merge and arbitrary endpoints before the CLI is contacted', async t => {
+  const { tools, invoke, fake } = await fixture(t, { allowedActions: ['issue.create'] })
+  assert.equal((await invoke('bgh_push_files', { branch: 'main', message: 'Forbidden', files: [{ path: 'main.ts', content: '' }] })).kind, 'deny')
+  assert.equal((await invoke('bgh_git_push', { branch: 'main' })).kind, 'deny')
+  assert.equal((await invoke('bgh_pr_merge', { number: 131 })).kind, 'deny')
+  const exec = { signal: new AbortController().signal }
+  assert.equal((await tools.get('bgh_api').execute({ path: 'repos/' + repo, method: 'DELETE' }, exec)).code, 'bad-args')
+  assert.equal((await tools.get('bgh_issue_create').execute({ repo, title: 'direct' }, exec)).code, 'approval-required')
+  assert.deepEqual(await fake.calls(), [])
 })
 
-test('e2e: gh_push_files refuses an unknown branch without a base', { skip: !ENABLED }, async () => {
-  const fx = await fixture()
-  try {
-    const result = await call(fx.tools, 'gh_push_files', {
-      repo: REPO,
-      branch: 'e2e/does-not-exist-xyz',
-      message: 'should fail',
-      files: [{ path: 'nope.txt', content: 'x' }],
-    }, fx.exec)
-    assert.equal(result.status, 'error')
-    assert.equal(result.code, 'no-branch')
-    assert.match(result.guidance, /baseBranch/)
-  } finally {
-    fx.restore()
-  }
+test('read-only profiles still support browsing, and reject widget writes and workflow dispatch', async t => {
+  const { tools, call, fake } = await fixture(t, { readOnly: true })
+  assert.equal(tools.has('bgh_git_push'), false)
+  const list = await call({ op: 'repos', query: '', page: 1 })
+  assert.ok(list.value.items.some(item => item.private))
+  const preview = await call({ op: 'preview', mutation: { type: 'newIssue', repo, title: 'Forbidden', body: '' } })
+  assert.equal(preview.code, 'read-only')
+  const result = await tools.get('bgh_workflow').execute({ repo, action: 'rerun', runId: 123 }, { signal: new AbortController().signal })
+  assert.equal(result.code, 'read-only')
+  assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
 })

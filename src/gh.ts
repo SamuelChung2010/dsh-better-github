@@ -1,270 +1,303 @@
 /**
- * The `gh` execution layer.
- *
- * Every GitHub operation runs through the GitHub CLI so the plugin inherits
- * its authentication, pagination, enterprise-host handling, and stable JSON
- * projections. The token is passed through `GH_TOKEN` (never argv), the child
- * environment is scrubbed of ambient GitHub tokens, and captured output is
- * redacted before it can reach a tool result or the log.
- * @module dsh-gh/gh
+ * The only process boundary for GitHub requests. The GitHub CLI owns the
+ * credentials and transports structured request bodies on standard input.
  */
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { dirname } from 'node:path'
+import { githubHost } from './config.js'
 import type { RateLimitValue } from './types.js'
 
-/** Ambient variables that would silently override or leak a credential. */
-const SCRUBBED_ENV = [
-  'GH_TOKEN',
-  'GITHUB_TOKEN',
-  'GH_ENTERPRISE_TOKEN',
-  'GITHUB_ENTERPRISE_TOKEN',
-  'GH_DEBUG',
-  'GIT_ASKPASS',
-]
-
-/** Matches GitHub token shapes so they can be redacted from captured text. */
-const TOKEN_PATTERN = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|ghs_[A-Za-z0-9]{20,})\b/gu
-
-/** A failed or unusable `gh` invocation. */
-export class GhError extends Error {
-  readonly code: string
-  readonly exitCode: number | null
-  readonly stderr: string
-
-  constructor(code: string, message: string, exitCode: number | null = null, stderr = '') {
-    super(message)
-    this.name = 'GhError'
-    this.code = code
-    this.exitCode = exitCode
-    this.stderr = stderr
-  }
-}
-
-/** Options shared by every `gh` invocation. */
 export interface GhOptions {
-  /** Token injected as `GH_TOKEN`; omit to let `gh` use its own login. */
-  token?: string
-  /** Target host; `github.com` is the default and omits `GH_HOST`. */
   host?: string
   signal?: AbortSignal
   timeoutMs?: number
-  /** Bytes written to the child's stdin (for `gh api --input -`). */
   input?: string
-  /** Cap on captured stdout bytes. */
+  /** Hard output bound, in bytes. Never parse or return partial JSON. */
   maxBytes?: number
 }
 
-/** One captured `gh` invocation. */
 export interface GhResult {
   stdout: string
   stderr: string
   code: number
 }
 
-/** The web origin for a host (`https://github.com`). */
-export function webBase(host: string): string {
-  return host === 'github.com' ? 'https://github.com' : `https://${host}`
-}
-
-/** The REST API origin for a host. */
-export function apiBase(host: string): string {
-  return host === 'github.com' ? 'https://api.github.com' : `https://${host}/api/v3`
-}
-
-/**
- * Replace known secrets and any token-shaped text with a marker.
- * @param text - captured output or an error message.
- * @param secrets - additional exact secrets to remove.
- * @returns redacted text.
- */
-export function redact(text: string, secrets: Array<string | undefined> = []): string {
-  let out = text
-  for (const secret of secrets) {
-    if (typeof secret === 'string' && secret.length >= 8) out = out.split(secret).join('***')
-  }
-  return out.replace(TOKEN_PATTERN, '***')
-}
-
-/** Build the child environment for one invocation. */
-function childEnv(opts: GhOptions): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  for (const key of SCRUBBED_ENV) delete env[key]
-  if (opts.token !== undefined && opts.token !== '') env.GH_TOKEN = opts.token
-  if (opts.host !== undefined && opts.host !== '' && opts.host !== 'github.com') env.GH_HOST = opts.host
-  env.GH_PROMPT_DISABLED = '1'
-  env.GH_PAGER = 'cat'
-  env.GH_NO_UPDATE_NOTIFIER = '1'
-  env.NO_COLOR = '1'
-  env.CLICOLOR = '0'
-  env.GIT_TERMINAL_PROMPT = '0'
-  return env
-}
-
-/**
- * Run `gh` and capture its output.
- *
- * A missing binary becomes a `gh-missing` error; a non-zero exit is returned
- * to the caller (some commands, such as `gh pr checks`, exit non-zero while
- * still reporting useful data).
- * @param args - arguments after the binary name.
- * @param opts - token, host, cancellation, timeout, and stdin.
- * @returns captured stdout/stderr and the exit code.
- */
-export function runGh(args: string[], opts: GhOptions = {}): Promise<GhResult> {
-  const timeoutMs = opts.timeoutMs ?? 60_000
-  const maxBytes = opts.maxBytes ?? 8 * 1024 * 1024
-  const signals: AbortSignal[] = []
-  if (opts.signal !== undefined) signals.push(opts.signal)
-  signals.push(AbortSignal.timeout(timeoutMs))
-  const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals)
-
-  return new Promise<GhResult>((resolve, reject) => {
-    let child
-    try {
-      child = spawn('gh', args, {
-        env: childEnv(opts),
-        signal,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
-    } catch (error) {
-      reject(new GhError('gh-missing', `the GitHub CLI (\`gh\`) could not be started: ${(error as Error).message}`))
-      return
-    }
-
-    let stdout = ''
-    let stderr = ''
-    let truncated = false
-
-    child.stdout?.setEncoding('utf8')
-    child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => {
-      if (stdout.length >= maxBytes) {
-        truncated = true
-        return
-      }
-      stdout += chunk.slice(0, maxBytes - stdout.length)
-    })
-    child.stderr?.on('data', (chunk: string) => {
-      stderr = (stderr + chunk).slice(-64_000)
-    })
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') {
-        reject(new GhError('gh-missing', 'the GitHub CLI (`gh`) is not installed or not on PATH', null, ''))
-        return
-      }
-      reject(new GhError('gh-spawn', `gh could not run: ${error.message}`))
-    })
-    child.on('close', (code) => {
-      resolve({
-        stdout: truncated ? `${stdout}\n… (truncated)` : stdout,
-        stderr: redact(stderr, [opts.token]),
-        code: code ?? -1,
-      })
-    })
-
-    if (opts.input !== undefined) {
-      child.stdin?.end(opts.input)
-    } else {
-      child.stdin?.end()
-    }
-  })
-}
-
-/**
- * Run `gh` and parse its stdout as JSON.
- * @param args - arguments after the binary name.
- * @param opts - invocation options.
- * @returns the parsed JSON value.
- */
-export async function ghJson<T>(args: string[], opts: GhOptions = {}): Promise<T> {
-  const result = await runGh(args, opts)
-  const stdout = redact(result.stdout, [opts.token]).trim()
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || stdout || `gh exited with code ${result.code}`
-    throw new GhError('gh-failed', detail, result.code, result.stderr)
-  }
-  if (stdout === '') return undefined as T
-  try {
-    return JSON.parse(stdout) as T
-  } catch {
-    throw new GhError('gh-bad-json', `gh returned output that is not JSON: ${stdout.slice(0, 300)}`, result.code, result.stderr)
-  }
-}
-
-/** Options for one `gh api` call. */
 export interface ApiOptions extends GhOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
-  /** Follow pagination and flatten the resulting arrays. */
+  /** Only use for small, bounded collections. Prefer explicit per_page/page. */
   paginate?: boolean
-  /** JQ expression applied by `gh`. */
+  /** Only supply a fixed expression owned by this plugin. */
   jq?: string
 }
 
-/**
- * Call a GitHub REST endpoint through `gh api`.
- * @param path - endpoint path relative to the API root (`repos/o/r`).
- * @param opts - method, body, pagination, and invocation options.
- * @returns the parsed response body.
- */
-export async function ghApi<T>(path: string, opts: ApiOptions = {}): Promise<T> {
-  const args = ['api', path, '--method', opts.method ?? 'GET']
-  let input: string | undefined
-  if (opts.body !== undefined) {
-    args.push('--input', '-')
-    input = JSON.stringify(opts.body)
+export class GhError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly exitCode: number | null = null,
+    readonly stderr = '',
+  ) {
+    super(redact(message))
+    this.name = 'GhError'
+    this.stderr = redact(stderr)
   }
-  if (opts.paginate === true) {
-    args.push('--paginate', '--slurp')
-  } else if (opts.jq !== undefined) {
-    args.push('--jq', opts.jq)
+}
+
+/** Include enterprise managed users, and app identities in account output. */
+export function isLogin(login: string): boolean {
+  return typeof login === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(?:\[bot\])?$/u.test(login)
+}
+
+export function isRepository(repo: string): boolean {
+  if (typeof repo !== 'string') return false
+  const parts = repo.split('/')
+  const owner = parts[0] ?? ''
+  const name = parts[1] ?? ''
+  return parts.length === 2 && isLogin(owner) && !owner.includes('[')
+    && /^[A-Za-z0-9_.-]{1,100}$/u.test(name) && name !== '.' && name !== '..'
+}
+
+export function webBase(host: string): string {
+  return `https://${githubHost(host)}`
+}
+
+export function apiBase(host: string): string {
+  const name = githubHost(host)
+  return name === 'github.com' || name.endsWith('.ghe.com') ? `https://api.${name}` : `https://${name}/api/v3`
+}
+
+const SECRET_FIELD = /^(?:(?:access|oauth|temp_clone|installation|auth|refresh|session|id|github|gh)_?token|token|authorization|password|secret|client_?secret|private_?key|credentials?)$/iu
+const TOKEN = /(?:gh[pousr]_|github_pat_)[0-9A-Za-z_-]{8,}/gu
+const SIGNATURE = /([?&](?:token|access_token|auth|signature|sig|jwt|x-amz-(?:signature|security-token|credential))=)[^&"'\s\\<>]+/giu
+
+/** Remove known credentials, login-bearing URLs, bearer headers and signed links. */
+export function redact(text: string, secrets: Array<string | undefined> = []): string {
+  let out = text
+  for (const secret of secrets) {
+    if (secret !== undefined && secret.length >= 8) out = out.replaceAll(secret, '[REDACTED]')
   }
-  const result = await runGh(args, { ...opts, input })
-  const stdout = redact(result.stdout, [opts.token]).trim()
-  if (result.code !== 0) {
-    throw new GhError('api-failed', result.stderr.trim() || stdout || `gh api exited with code ${result.code}`, result.code, result.stderr)
+  return out
+    .replace(TOKEN, '[REDACTED]')
+    .replace(/(https?:\/\/)[^/\s"@<>]+@/giu, '$1[REDACTED]@')
+    .replace(/\b(Bearer|authorization:\s*Basic)\s+[\w.+/=-]{8,}/giu, '$1 [REDACTED]')
+    .replace(SIGNATURE, '$1[REDACTED]')
+}
+
+function failureDetail(code: string): string {
+  switch (code) {
+    case 'not-connected': return 'GitHub rejected the current login. Check gh auth status.'
+    case 'forbidden': return 'GitHub denied access. Check the account permissions and repository policy.'
+    case 'not-found': return 'GitHub could not find the resource or the active account cannot access it.'
+    case 'rate-limit': return 'GitHub rate limit reached. Wait for the limit to reset.'
+    case 'conflict': return 'GitHub could not apply this change. Refresh the item and check its latest state.'
+    case 'validation': return 'GitHub rejected the submitted fields. Check their values and try again.'
+    case 'timeout': return 'The GitHub request timed out.'
+    case 'network': return 'Could not reach GitHub. Check the network and proxy settings.'
+    case 'graphql-failed': return 'GitHub rejected the GraphQL operation.'
+    default: return 'The GitHub CLI request failed.'
   }
-  if (stdout === '') return undefined as T
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stdout)
-  } catch {
-    throw new GhError('api-bad-json', `gh api returned output that is not JSON: ${stdout.slice(0, 300)}`, result.code, result.stderr)
+}
+
+/** Classify stderr without forwarding server bodies, user paths or proxy diagnostics. */
+export function ghFailure(result: GhResult, fallback = 'gh-failed'): GhError {
+  const detail = result.stderr || result.stdout.slice(0, 2048)
+  const status = /\bHTTP(?:\/[\d.]+)?\s+([45]\d\d)\b/iu.exec(detail)?.[1]
+  let code = fallback
+  if (status === '429' || /(?:rate limit|rate_limit)/iu.test(detail)) code = 'rate-limit'
+  else if (status === '401' || result.code === 4 || /bad credentials|not logged in(?:to)?|gh auth login/iu.test(detail)) code = 'not-connected'
+  else if (status === '403' || /resource not accessible|forbidden/iu.test(detail)) code = 'forbidden'
+  else if (status === '404') code = 'not-found'
+  else if (status === '405' || status === '409' || status === '412') code = 'conflict'
+  else if (status === '400' || status === '422') code = 'validation'
+  else if (status === '408' || status === '504' || /timed? out|timeout|deadline exceeded/iu.test(detail)) code = 'timeout'
+  else if (status?.startsWith('5') || /network|no such host|connection|connecting|dial tcp|tls handshake|certificate|could not resolve|proxyconnect|dns lookup/iu.test(detail)) code = 'network'
+  const hint = status ? `(HTTP ${status})` : ''
+  return new GhError(code, failureDetail(code), result.code, hint)
+}
+
+// Allow the CLI to find its normal config, keychain and proxies without
+// inheriting unrelated host secrets, GH_REPO, GH_DEBUG or interactive helpers.
+const CLI_ENV = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'TMPDIR',
+  'HOME', 'USER', 'USERNAME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME', 'DBUS_SESSION_BUS_ADDRESS',
+  'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'GH_CONFIG_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_DIR', 'SSL_CERT_FILE',
+])
+
+/** For local git inspection, set includeCredential=false even if gh is signed in. */
+export function childEnv(host: string, includeCredential = true): NodeJS.ProcessEnv {
+  host = githubHost(host)
+  const cloud = host === 'github.com' || host.endsWith('.ghe.com') || host === 'github.localhost'
+  const auth = cloud ? ['GH_TOKEN', 'GITHUB_TOKEN'] : ['GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']
+  const env: NodeJS.ProcessEnv = Object.create(null)
+  for (const key of Object.keys(process.env)) {
+    const name = key.toUpperCase()
+    if (CLI_ENV.has(name)) env[key] = process.env[key]
+    if (includeCredential && auth.includes(process.platform === 'win32' ? name : key)) env[name] = process.env[key]
   }
-  if (opts.paginate === true && Array.isArray(parsed)) {
-    return (parsed as unknown[][]).flat() as T
+  return {
+    ...env,
+    GH_HOST: host,
+    GH_PROMPT_DISABLED: '1',
+    GH_NO_UPDATE_NOTIFIER: '1',
+    GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
+    GH_TELEMETRY: 'false',
+    GH_SPINNER_DISABLED: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    NO_COLOR: '1',
+    CLICOLOR: '0',
   }
-  return parsed as T
 }
 
 /**
- * Call the GitHub GraphQL API through `gh api graphql`.
- * @param query - the GraphQL document.
- * @param variables - GraphQL variables.
- * @param opts - invocation options.
- * @returns the `data` member of the response.
+ * Nonzero exits can carry useful JSON (e.g. gh pr checks). Keep such results
+ * intact for callers. Fail early for cancellation, timeout or output overflow.
  */
-export async function ghGraphql<T>(query: string, variables: Record<string, unknown> = {}, opts: GhOptions = {}): Promise<T> {
-  const args = ['api', 'graphql', '-f', `query=${query}`]
-  for (const [key, value] of Object.entries(variables)) {
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      args.push('-f', `${key}=${String(value)}`)
-    } else {
-      args.push('-f', `${key}=${JSON.stringify(value)}`)
+export async function runGh(args: string[], opts: GhOptions = {}): Promise<GhResult> {
+  if (args[0] === 'auth' && (args[1] !== 'status' || args.slice(2).some(
+    arg => arg.startsWith('-') && !['--hostname', '--json', '--no-refresh', '--active'].includes(arg),
+  ))) {
+    throw new GhError('validation', 'Only public gh account status can be queried.')
+  }
+  if (opts.signal?.aborted) throw new GhError('cancelled', 'GitHub request cancelled.')
+  const env = childEnv(opts.host ?? 'github.com')
+  const secrets = [env.GH_TOKEN, env.GITHUB_TOKEN, env.GH_ENTERPRISE_TOKEN, env.GITHUB_ENTERPRISE_TOKEN]
+  const max = opts.maxBytes ?? 8 * 1024 * 1024
+  return new Promise((resolve, reject) => {
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = spawn('gh', args, {
+        // Windows otherwise searches the untrusted current workspace for gh.exe.
+        cwd: dirname(process.execPath),
+        env,
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch {
+      reject(new GhError('gh-spawn', 'Could not start the GitHub CLI.'))
+      return
     }
-  }
-  const result = await ghJson<{ data?: T; errors?: Array<{ message?: string }> }>(args, opts)
-  if (Array.isArray(result.errors) && result.errors.length > 0) {
-    throw new GhError('graphql-failed', result.errors.map((error) => error.message ?? 'GraphQL error').join('; '))
-  }
-  return result.data as T
+
+    let settled = false
+    let inputError = false
+    const output: Buffer[] = []
+    let bytes = 0
+    let stderr = ''
+    const abort = () => fail(new GhError('cancelled', 'GitHub request cancelled.'))
+    const timer = setTimeout(() => fail(new GhError('timeout', failureDetail('timeout'))), opts.timeoutMs ?? 60_000)
+    function cleanup() {
+      settled = true
+      clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', abort)
+    }
+    function fail(error: GhError) {
+      if (settled) return
+      cleanup()
+      if (child.exitCode === null) child.kill('SIGKILL')
+      reject(error)
+    }
+
+    opts.signal?.addEventListener('abort', abort, { once: true })
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') fail(new GhError('gh-missing', 'Install the GitHub CLI (gh) and restart DSH.'))
+      else fail(new GhError('gh-spawn', 'Could not start the GitHub CLI.'))
+    })
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return
+      bytes += chunk.length
+      if (bytes > max) {
+        fail(new GhError('output-limit', 'GitHub returned too much data. Request a smaller page or a narrower query.'))
+      } else {
+        output.push(chunk)
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-64_000) })
+    // gh may exit before it consumes stdin. Do not turn EPIPE into a process crash.
+    child.stdin.on('error', () => { inputError = true })
+    child.stdout.on('error', () => fail(new GhError('gh-spawn', 'Could not read the GitHub CLI response.')))
+    child.stderr.on('error', () => fail(new GhError('gh-spawn', 'Could not read GitHub CLI diagnostics.')))
+    child.once('close', code => {
+      if (settled) return
+      if (inputError && code === 0) {
+        fail(new GhError('gh-spawn', 'The GitHub CLI closed its input before the request was sent.'))
+        return
+      }
+      cleanup()
+      resolve({
+        code: code ?? -1,
+        stdout: redact(Buffer.concat(output, bytes).toString('utf8'), secrets),
+        stderr: redact(stderr, secrets),
+      })
+    })
+    child.stdin.end(opts.input)
+  })
 }
 
-/**
- * Read the REST rate limit through `gh api`.
- * @param opts - invocation options.
- * @returns remaining requests and the reset epoch, or nulls when unavailable.
- */
+function parseJson<T>(result: GhResult, fallback: string): T {
+  if (result.code !== 0) throw ghFailure(result, fallback)
+  if (!result.stdout.trim()) return undefined as T // HTTP 204, e.g. a deleted branch
+  try {
+    // Some repo and installation endpoints return short-lived access tokens.
+    // Also redact after decoding JSON escapes, including in nested responses.
+    return JSON.parse(result.stdout, (key, value: unknown) => {
+      if (SECRET_FIELD.test(key) || key === '__proto__') return undefined
+      return typeof value === 'string' ? redact(value) : value
+    }) as T
+  } catch {
+    throw new GhError('gh-bad-json', 'The GitHub CLI returned an unreadable response.', result.code)
+  }
+}
+
+export async function ghJson<T>(args: string[], opts: GhOptions = {}): Promise<T> {
+  return parseJson<T>(await runGh(args, opts), 'gh-failed')
+}
+
+/** Reject full URLs, CLI flags, gh placeholders and path traversal. */
+function validateEndpoint(endpoint: string): void {
+  const invalid = new GhError('invalid-path', 'Use a relative GitHub API path without flags or traversal.')
+  if (!/^[A-Za-z0-9_-]+(?:[/?]|$)/u.test(endpoint) || endpoint.startsWith('-')
+    || /[\u0000-\u0020\u007f#{}\\]/u.test(endpoint)) throw invalid
+  let path: string
+  try {
+    path = decodeURIComponent(endpoint.split('?')[0]!)
+  } catch {
+    throw invalid
+  }
+  if (/(?:^|\/)\.{1,2}(?:\/|$)|[\u0000-\u001f\u007f\\]|%(?:2e|2f|5c|25)/iu.test(path)) throw invalid
+}
+
+export async function ghApi<T>(path: string, opts: ApiOptions = {}): Promise<T> {
+  validateEndpoint(path)
+  const method = opts.method ?? 'GET'
+  if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method)
+    || (method === 'GET' && opts.body !== undefined)
+    || (method !== 'GET' && opts.paginate)) {
+    throw new GhError('validation', 'Invalid GitHub API method, request body or pagination mode.')
+  }
+  const args = ['api', path, '--hostname', githubHost(opts.host), '--method', method]
+  if (opts.body !== undefined) args.push('--input', '-')
+  if (opts.paginate) args.push('--paginate', '--slurp')
+  else if (opts.jq !== undefined) args.push('--jq', opts.jq)
+  const result = await runGh(args, { ...opts, input: JSON.stringify(opts.body) })
+  const data = parseJson<T>(result, path === 'graphql' ? 'graphql-failed' : 'api-failed')
+  return opts.paginate && Array.isArray(data) ? data.flat() as T : data
+}
+
+export async function ghGraphql<T>(query: string, variables: Record<string, unknown> = {}, opts: GhOptions = {}): Promise<T> {
+  // A JSON body preserves Int, Boolean, arrays and null. -f stringifies them.
+  const response = await ghApi<{ data?: T; errors?: unknown[] }>('graphql', {
+    ...opts, method: 'POST', body: { query, variables },
+  })
+  if (response?.data == null || response.errors?.length) {
+    throw new GhError('graphql-failed', failureDetail('graphql-failed'))
+  }
+  return response.data
+}
+
 export async function readRateLimit(opts: GhOptions = {}): Promise<RateLimitValue> {
   try {
     const data = await ghApi<{ rate?: { remaining?: number; reset?: number } }>('rate_limit', opts)
@@ -272,7 +305,8 @@ export async function readRateLimit(opts: GhOptions = {}): Promise<RateLimitValu
       remaining: typeof data?.rate?.remaining === 'number' ? data.rate.remaining : null,
       resetAt: typeof data?.rate?.reset === 'number' ? data.rate.reset : null,
     }
-  } catch {
+  } catch (error) {
+    if (opts.signal?.aborted) throw error
     return { remaining: null, resetAt: null }
   }
 }

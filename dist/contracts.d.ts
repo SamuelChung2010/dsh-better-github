@@ -1,0 +1,235 @@
+/** JSON values shared by the profile owner and the GitHub main panel. */
+export type Kind = 'issue' | 'pr';
+export type State = 'open' | 'closed' | 'merged';
+export type Filter = 'all' | 'mine' | 'assigned' | 'review';
+export type Sort = 'created' | 'updated' | 'comments';
+export interface Repository {
+    name: string;
+    private: boolean;
+    description: string;
+    defaultBranch: string;
+}
+export interface Page<T> {
+    items: T[];
+    more: boolean;
+    /** Search index total, where available. */
+    total?: number;
+    /** The search service cut the results short. */
+    incomplete?: boolean;
+}
+export interface Entry {
+    number: number;
+    title: string;
+    author: string;
+    state: State;
+    updatedAt: string;
+    comments: number;
+    labels: string[];
+    assignees: string[];
+    draft: boolean;
+}
+export interface Detail extends Entry {
+    body: string;
+    createdAt: string;
+    /** Prevent writing a shortened body back to GitHub. */
+    truncated: boolean;
+    pull?: {
+        sha: string;
+        base: string;
+        head: string;
+        additions: number;
+        deletions: number;
+        files: number;
+        mergeable: boolean | null;
+        mergeStatus: string;
+    };
+}
+export interface Note {
+    id: number;
+    author: string;
+    body: string;
+    createdAt: string;
+    truncated: boolean;
+    state?: string;
+    path?: string;
+    line?: number;
+}
+export interface Change {
+    path: string;
+    previous?: string;
+    status: string;
+    additions: number;
+    deletions: number;
+    patch: string | null;
+    truncated: boolean;
+}
+export interface Check {
+    name: string;
+    workflow: string;
+    state: string;
+    bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel' | 'unknown';
+    link?: string;
+}
+export interface Target {
+    repo: string;
+    kind: Kind;
+    number: number;
+}
+export interface ListQuery {
+    repo: string;
+    kind: Kind;
+    state: State | 'all';
+    sort: Sort;
+    filter: Filter;
+    query: string;
+    page: number;
+}
+export interface ReadParams {
+    repos: {
+        query: string;
+        page: number;
+    };
+    repository: {
+        repo: string;
+    };
+    list: ListQuery;
+    detail: Target;
+    notes: Target & {
+        section: 'comments' | 'reviews' | 'inline';
+        page: number;
+    };
+    files: Target & {
+        page: number;
+    };
+    checks: Target;
+    labels: {
+        repo: string;
+        page: number;
+    };
+    assignees: {
+        repo: string;
+        page: number;
+    };
+}
+export interface ReadResults {
+    repos: Page<Repository>;
+    repository: Repository;
+    list: Page<Entry>;
+    detail: Detail;
+    notes: Page<Note>;
+    files: Page<Change>;
+    checks: Check[];
+    labels: Page<string>;
+    assignees: Page<string>;
+}
+export type ReadRequest = {
+    [K in keyof ReadParams]: {
+        op: K;
+    } & ReadParams[K];
+}[keyof ReadParams];
+export interface Status {
+    login: string | null;
+    source: 'gh' | 'env' | null;
+    accounts: string[];
+    scopes: string[];
+    host: string;
+    readOnly: boolean;
+    allowedActions: string[];
+    workspace: {
+        repo: string | null;
+        branch: string | null;
+        remote: string | null;
+    };
+}
+interface Assignments {
+    labels?: string[];
+    assignees?: string[];
+}
+export type ReviewEvent = 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES';
+export type MergeMethod = 'merge' | 'squash' | 'rebase';
+export type Mutation = ({
+    type: 'newIssue';
+    repo: string;
+    title: string;
+    body: string;
+} & Assignments) | {
+    type: 'newPull';
+    repo: string;
+    title: string;
+    body: string;
+    head: string;
+    base: string;
+    draft: boolean;
+} | (Target & {
+    type: 'edit';
+    updatedAt: string;
+    title?: string;
+    body?: string;
+} & Assignments) | (Target & {
+    type: 'state';
+    updatedAt: string;
+    state: 'open' | 'closed';
+}) | (Target & {
+    type: 'comment';
+    body: string;
+}) | (Target & {
+    type: 'review';
+    kind: 'pr';
+    sha: string;
+    event: ReviewEvent;
+    body: string;
+}) | (Target & {
+    type: 'merge';
+    kind: 'pr';
+    sha: string;
+    base: string;
+    method: MergeMethod;
+});
+export type WriteAction = 'issue.create' | 'issue.update' | 'pr.create' | 'pr.update' | 'pr.comment' | 'pr.review' | 'pr.merge';
+export interface Preview {
+    ticket: string;
+    login: string;
+    host: string;
+    mutation: Mutation;
+    expires: number;
+    title?: string;
+}
+export interface Written {
+    number: number;
+    /** GitHub can silently ignore fields without triage permission. */
+    ignored: ('assignees' | 'labels')[];
+}
+export interface PanelParams extends ReadParams {
+    status: {
+        workspaceId?: string;
+        refresh?: boolean;
+    };
+    preview: {
+        mutation: Mutation;
+    };
+    confirm: {
+        ticket: string;
+    };
+    dismiss: {
+        ticket: string;
+    };
+}
+export interface PanelResults extends ReadResults {
+    status: Status;
+    preview: Preview;
+    confirm: Written;
+    dismiss: null;
+}
+export type RequestData = {
+    [K in keyof PanelParams]: {
+        op: K;
+    } & PanelParams[K];
+}[keyof PanelParams];
+export type ResponseData = {
+    ok: true;
+    value: PanelResults[keyof PanelResults];
+} | {
+    ok: false;
+    code: string;
+};
+export {};

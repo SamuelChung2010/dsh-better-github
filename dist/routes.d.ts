@@ -1,44 +1,26 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+/** Transport-independent, owner-only Fetch route below DSH's authenticated /api. */
 import type { AuthStore } from './auth.js';
 import type { ResolvedConfig } from './config.js';
-/** Route prefix owned by this plugin. */
-export declare const ROUTE_PREFIX = "/dsh-gh";
-/** The web server seam this plugin consumes. */
-interface WebServerLike {
-    register(spec: {
-        kind: 'exact' | 'prefix';
-        path: string;
-        handler: (req: IncomingMessage, res: ServerResponse) => void;
-    }): () => void;
+export declare const PANEL_ROUTE = "/api/dsh-better-github";
+export interface Connection {
+    fetch: {
+        register(route: {
+            path: string;
+            methods: ['POST'];
+            requestBody: 'streaming';
+            fetch(request: Request): Promise<Response>;
+        }): () => Promise<void>;
+    };
 }
-/** Services and state the routes need. */
-export interface RouteDeps {
+interface RouteDeps {
     config: ResolvedConfig;
     store: AuthStore;
-    /** Cached `gh` availability probe. */
-    ghProbe: () => Promise<{
-        installed: boolean;
-        authenticated: boolean;
-        login: string;
-    }>;
+    /** Only resolve registered workspace ids. Never take a path from the browser. */
+    workspacePath(id: string): string | undefined;
 }
-/**
- * Register the plugin's HTTP routes.
- * @param ctx - plugin context exposing `webServer`.
- * @param deps - configuration, credential store, and the gh probe.
- * @returns the effect disposer.
- */
-export declare function registerRoutes(ctx: {
-    webServer: WebServerLike;
-}, deps: RouteDeps): () => void;
-/**
- * Probe the GitHub CLI once and cache the answer briefly.
- * @param host - the configured host.
- * @returns install/authentication facts for the login panel.
- */
-export declare function createGhProbe(host: string): () => Promise<{
-    installed: boolean;
-    authenticated: boolean;
-    login: string;
-}>;
+/** All route state belongs to one injection of the connection service. */
+export declare function panelRoute({ config, store, workspacePath }: RouteDeps): {
+    fetch: (request: Request) => Promise<Response>;
+    dispose(): void;
+};
 export {};

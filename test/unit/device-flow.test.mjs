@@ -1,106 +1,90 @@
+/**
+ * The former custom device flow and PAT path are retired. Authentication is
+ * performed in gh itself. These regressions cover that boundary and its errors.
+ */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { startDeviceFlow, DeviceFlowSession } from '../../dist/auth.js'
+import { AuthStore } from '../../dist/auth.js'
+import { resolveConfig } from '../../dist/config.js'
+import { runGh } from '../../dist/gh.js'
+import { isolateGhEnv, mockGh, signedIn } from '../helpers/mock-gh.mjs'
 
-const realFetch = globalThis.fetch
+test.beforeEach(isolateGhEnv)
 
-function mockFetch(handler) {
-  const calls = []
-  globalThis.fetch = async (url, init) => {
-    const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : undefined
-    calls.push({ url: String(url), body })
-    return handler(String(url), body)
+test('auth checks never initiate device flow or export credentials', async t => {
+  const direct = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected fetch') })
+  const calls = mockGh(t, () => signedIn())
+  await new AuthStore(undefined, resolveConfig()).status()
+  for (const args of [['auth', 'login'], ['auth', 'token'], ['auth', 'status', '--show-token'], ['auth', 'status', '-t'], ['auth', 'status', '-at']]) {
+    await assert.rejects(runGh(args), { code: 'validation' })
   }
-  return calls
-}
-
-function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-}
-
-test.afterEach(() => { globalThis.fetch = realFetch })
-
-test('device flow start returns the user code and verification URL', async () => {
-  const calls = mockFetch(() => jsonResponse({
-    device_code: 'device-123',
-    user_code: 'ABCD-1234',
-    verification_uri: 'https://github.com/login/device',
-    expires_in: 900,
-    interval: 5,
-  }))
-  const session = await startDeviceFlow({ clientId: 'Iv1.test', host: 'github.com', scopes: ['repo'] })
-  assert.equal(session.start.userCode, 'ABCD-1234')
-  assert.equal(session.start.verificationUri, 'https://github.com/login/device')
   assert.equal(calls.length, 1)
-  assert.match(calls[0].url, /\/login\/device\/code$/)
-  assert.equal(calls[0].body.client_id, 'Iv1.test')
-  assert.equal(calls[0].body.scope, 'repo')
+  assert.equal(direct.mock.callCount(), 0)
 })
 
-test('polling sends the device code, not the user code', async () => {
-  const calls = mockFetch(() => jsonResponse({ error: 'authorization_pending' }))
-  const session = new DeviceFlowSession('Iv1.test', 'github.com', ['repo'], {
-    userCode: 'ABCD-1234',
-    verificationUri: 'https://github.com/login/device',
-    expiresIn: 900,
-    interval: 5,
-  }, 'device-123')
-  const result = await session.poll()
-  assert.deepEqual(result, { status: 'pending' })
-  assert.equal(calls[0].body.device_code, 'device-123')
-  assert.equal(calls[0].body.grant_type, 'urn:ietf:params:oauth:grant-type:device_code')
+test('older JSON-capable gh falls back only for the unsupported --no-refresh flag', async t => {
+  const calls = mockGh(t, args => args.includes('--no-refresh')
+    ? { code: 1, stderr: 'unknown flag: --no-refresh' }
+    : signedIn('older'))
+  const store = new AuthStore(undefined, resolveConfig())
+  const status = await store.status()
+  assert.equal(status.login, 'older')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args.slice(0, -1), calls[1].args)
+  await store.status(undefined, true)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[2].args, calls[1].args)
 })
 
-test('slow_down widens the polling interval', async () => {
-  mockFetch(() => jsonResponse({ error: 'slow_down' }))
-  const session = new DeviceFlowSession('Iv1.test', 'github.com', ['repo'], {
-    userCode: 'ABCD-1234', verificationUri: 'x', expiresIn: 900, interval: 5,
-  }, 'device-123')
-  assert.equal(session.intervalMs, 5000)
-  assert.deepEqual(await session.poll(), { status: 'slow_down' })
-  assert.equal(session.intervalMs, 10000)
+test('a CLI without auth status JSON support prompts an update instead of reporting sign-out', async t => {
+  const calls = mockGh(t, () => ({ code: 1, stderr: 'unknown flag: --json' }))
+  await assert.rejects(new AuthStore(undefined, resolveConfig()).status(), { code: 'gh-outdated' })
+  assert.equal(calls.length, 1)
 })
 
-test('a successful poll returns the token and scopes', async () => {
-  mockFetch(() => jsonResponse({ access_token: 'gho_token', scope: 'repo, workflow', token_type: 'bearer' }))
-  const session = new DeviceFlowSession('Iv1.test', 'github.com', ['repo'], {
-    userCode: 'ABCD-1234', verificationUri: 'x', expiresIn: 900, interval: 5,
-  }, 'device-123')
-  const result = await session.poll()
-  assert.equal(result.status, 'success')
-  assert.equal(result.token, 'gho_token')
-  assert.deepEqual(result.scopes, ['repo', 'workflow'])
+test('zero exit cannot mask an invalid, expired or inactive account', async t => {
+  const states = [
+    [{ active: false, state: 'success', login: 'inactive' }],
+    [{ active: true, state: 'error', login: 'expired', error: 'HTTP 401' }],
+    [{ active: true, state: 'refresh_expired', login: 'invalid' }],
+    [],
+  ]
+  mockGh(t, () => ({ stdout: JSON.stringify({ hosts: { 'github.com': states.shift() } }) }))
+  while (states.length) assert.equal(await new AuthStore(undefined, resolveConfig()).resolve(), null)
 })
 
-test('terminal errors are reported distinctly', async () => {
-  for (const [error, expected] of [['expired_token', 'expired'], ['access_denied', 'denied']]) {
-    mockFetch(() => jsonResponse({ error }))
-    const session = new DeviceFlowSession('Iv1.test', 'github.com', ['repo'], {
-      userCode: 'A', verificationUri: 'x', expiresIn: 900, interval: 5,
-    }, 'device-123')
-    assert.equal((await session.poll()).status, expected)
+test('network, timeout and permissions failures are distinguishable from signed out', async t => {
+  const entries = [
+    { state: 'timeout' },
+    { state: 'error', error: 'Get "https://private.example": dial tcp: no such host' },
+    { state: 'error', error: 'HTTP 403: unauthorized resource' },
+    { state: 'error', error: 'HTTP 403: secondary rate limit' },
+  ]
+  const calls = mockGh(t, () => ({ stdout: JSON.stringify({ hosts: { 'github.com': [{ active: true, ...entries.shift() }] } }) }))
+  const store = new AuthStore(undefined, resolveConfig())
+  for (const code of ['timeout', 'network', 'forbidden', 'rate-limit']) {
+    await assert.rejects(store.status(), error => error.code === code && !error.message.includes('private.example'))
   }
+  assert.equal(calls.length, 4)
 })
 
-test('an unknown OAuth error surfaces its description', async () => {
-  mockFetch(() => jsonResponse({ error: 'invalid_client', error_description: 'bad client id' }))
-  const session = new DeviceFlowSession('Iv1.test', 'github.com', ['repo'], {
-    userCode: 'A', verificationUri: 'x', expiresIn: 900, interval: 5,
-  }, 'device-123')
-  assert.deepEqual(await session.poll(), { status: 'error', message: 'bad client id' })
+test('malformed account responses cannot create a false positive', async t => {
+  const replies = ['secret-invalid-json', '{"hosts":null}', '{"hosts":{"github.com":"bad"}}',
+    '{"hosts":{"github.com":[{"active":true,"state":"success","login":"--flag"}]}}',
+    '{"hosts":{"github.com":[{"active":true},{"active":true}]}}']
+  mockGh(t, () => ({ stdout: replies.shift() }))
+  const store = new AuthStore(undefined, resolveConfig())
+  while (replies.length) await assert.rejects(store.status(), { code: 'gh-bad-json' })
 })
 
-test('starting without a client id fails with guidance', async () => {
-  await assert.rejects(
-    () => startDeviceFlow({ clientId: '  ', host: 'github.com', scopes: ['repo'] }),
-    /oauthClientId/,
-  )
-})
-
-test('a rejected start reports the HTTP failure', async () => {
-  mockFetch(() => jsonResponse({ error: 'unauthorized' }, 401))
-  await assert.rejects(
-    () => startDeviceFlow({ clientId: 'Iv1.test', host: 'github.com', scopes: ['repo'] }),
-    /could not start the GitHub device flow/,
-  )
+test('missing gh is actionable and not cached as a disconnected login', async t => {
+  let missing = true
+  mockGh(t, () => {
+    if (missing) throw Object.assign(new Error('secret path'), { code: 'ENOENT' })
+    return signedIn()
+  })
+  const store = new AuthStore(undefined, resolveConfig())
+  await assert.rejects(store.status(), error => error.code === 'gh-missing' && !error.message.includes('secret path'))
+  missing = false
+  assert.equal((await store.status()).login, 'octocat')
 })

@@ -1,330 +1,203 @@
-/**
- * Account, repository, file, tree, search, and commit tools.
- * @module dsh-gh/tools/repos
- */
-import { ghApi, ghJson, webBase } from '../gh.js'
+/** Repository tools return compact projections and explicit continuations. */
+import { ghApi, isLogin, isRepository, redact } from '../gh.js'
+import type { GhOptions } from '../gh.js'
 import type { ToolDefinitionLike } from '../types.js'
 import {
-  OUTPUT, cap, err, optionalBool, optionalInt, optionalString, requiredString,
-  resolveRepo, requireAuth, text, type ToolRuntime,
+  OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters,
+  repoField, resolveRepo, requireAuth, type ToolRuntime,
 } from './shared.js'
 
-/** The authenticated user's profile. */
-interface UserProfile {
-  login?: string
-  name?: string | null
-  company?: string | null
-  html_url?: string
-  public_repos?: number
-}
-
-/** Shape of `gh repo view --json` output we consume. */
-interface RepoView {
-  nameWithOwner?: string
-  name?: string
-  owner?: { login?: string }
+interface Repository {
+  full_name: string
   description?: string | null
-  defaultBranchRef?: { name?: string } | null
-  isPrivate?: boolean
-  stargazerCount?: number
-  forkCount?: number
-  url?: string
-  updatedAt?: string
-  pushedAt?: string
-  primaryLanguage?: { name?: string } | null
-  licenseInfo?: { name?: string } | null
-  repositoryTopics?: Array<{ name?: string }>
+  private: boolean
+  language?: string | null
+  html_url: string
+  stargazers_count: number
+  forks_count?: number
+  default_branch?: string
+  updated_at: string
+  pushed_at?: string
+  license?: { name?: string }
+  topics?: string[]
 }
 
-/** Shape of `gh search repos --json` output we consume. */
-interface RepoSearchItem {
-  fullName?: string
-  nameWithOwner?: string
-  description?: string | null
-  stargazersCount?: number
-  updatedAt?: string
-  url?: string
-  isPrivate?: boolean
+function repository(item: Repository) {
+  return {
+    repo: item.full_name, description: item.description ?? '', private: item.private,
+    language: item.language ?? '', stars: item.stargazers_count, updatedAt: item.updated_at, url: item.html_url,
+  }
 }
 
-/**
- * `gh_account` — who is connected and what the credential can do.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function accountTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_account',
-    description: 'Report the connected GitHub account: login, host, granted scopes, credential source, and the user profile. '
-      + 'Call this first when a GitHub call fails with an authentication error.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        includeOrgs: { type: 'boolean', description: 'Also list the organizations the account belongs to.' },
-      },
-    },
+    name: 'bgh_account',
+    description: 'Show the active GitHub account, host and granted scopes. Profile and organization details are optional.',
+    parameters: parameters({
+      includeOrgs: { type: 'boolean' }, includeProfile: { type: 'boolean' }, ...pageFields,
+    }),
     output: OUTPUT,
     timeoutMs: 30_000,
     async execute(args, exec) {
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
-      const record = auth.auth
-      const token = record.token
-      const host = record.host
-      const opts = { token, host, signal: exec.signal }
-      let profile: UserProfile | null = null
-      try {
-        profile = await ghApi<UserProfile>('user', opts)
-      } catch {
-        profile = null
+      const { host, login, scopes } = auth.auth
+      const opts = { host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs }
+      const result: Record<string, unknown> = { status: 'ok', connected: true, host, login, scopes, credentialSource: auth.source }
+      if (args.includeProfile) {
+        const { name, company, html_url, public_repos } = await ghApi<{
+          name?: string; company?: string; html_url?: string; public_repos?: number
+        }>('user', opts)
+        result.profile = { name, company, html_url, public_repos }
       }
-      let orgs: Array<{ login: string }> | undefined
-      if (optionalBool(args, 'includeOrgs')) {
-        orgs = await ghApi<Array<{ login: string }>>('user/orgs', { ...opts, paginate: true }).catch(() => [])
+      if (args.includeOrgs) {
+        const page = pagination(args)
+        const orgs = await ghApi<Array<{ login: string }>>('user/orgs?' + page.query, opts)
+        result.orgs = orgs.map(org => org.login)
+        Object.assign(result, page.meta(orgs.length))
       }
-      return {
-        status: 'ok',
-        connected: true,
-        host,
-        login: record.login !== '' ? record.login : profile?.login ?? '',
-        scopes: record.scopes,
-        tokenType: record.tokenType,
-        credentialSource: auth.source,
-        profile: profile ?? undefined,
-        ...orgs !== undefined ? { orgs: orgs.map((org) => org.login) } : {},
-      }
+      return result
     },
   }
 }
 
-/**
- * `gh_repo` — inspect, list, or search repositories.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
+interface SearchPage<T> {
+  total_count: number
+  incomplete_results: boolean
+  items: T[]
+}
+
+async function findRepositories(query: string, args: Record<string, unknown>, opts: GhOptions) {
+  const page = pagination(args)
+  const data = await ghApi<SearchPage<Repository>>('search/repositories?q=' + encodeURIComponent(query) + '&' + page.query, opts)
+  return {
+    ...page.meta(data.items.length, Math.min(data.total_count, 1000)),
+    incomplete: data.incomplete_results || data.total_count > 1000,
+    items: data.items.map(repository),
+  }
+}
+
 export function repoTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_repo',
-    description: 'Work with repositories: `view` one repository, `list` the connected account\'s repositories, or `search` all of GitHub. '
-      + 'Use this to browse repositories other than the current workspace.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', enum: ['view', 'list', 'search'], description: 'What to do. Defaults to `view`.' },
-        repo: { type: 'string', description: 'Repository as `owner/repo` for `view`.' },
-        owner: { type: 'string', description: 'Owner to list repositories for (defaults to the connected account).' },
-        query: { type: 'string', description: 'Search query for `search`.' },
-        limit: { type: 'integer', description: 'Maximum results (default 20, max 100).' },
-      },
-    },
+    name: 'bgh_repo',
+    description: 'View a GitHub repo, list accessible repositories or search by name and GitHub qualifiers.',
+    parameters: parameters({
+      action: { type: 'string', enum: ['view', 'list', 'search'] }, repo: repoField, owner: { type: 'string' },
+      query: { type: 'string' }, ...pageFields,
+    }),
     output: OUTPUT,
     timeoutMs: 60_000,
     async execute(args, exec) {
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
-      const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal }
-      const action = optionalString(args, 'action') ?? 'view'
-      const limit = optionalInt(args, 'limit', 20, 100)
-      if (action === 'search') {
-        const query = requiredString(args, 'query')
-        if (query === null) return err('bad-args', '`query` is required for `search`', 'Pass a GitHub repository search query.')
-        const items = await ghJson<RepoSearchItem[]>(
-          ['search', 'repos', query, '--limit', String(limit), '--json', 'fullName,description,stargazersCount,updatedAt,url,isPrivate'],
-          opts,
-        )
-        return {
-          status: 'ok',
-          action,
-          count: items.length,
-          repositories: items.map((item) => ({
-            repo: item.fullName ?? item.nameWithOwner ?? '',
-            description: item.description ?? '',
-            private: item.isPrivate === true,
-            stars: item.stargazersCount ?? 0,
-            updatedAt: item.updatedAt ?? '',
-            url: item.url ?? '',
-          })),
-        }
+      const opts = { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs }
+      const action = args.action ?? 'view'
+      if (action === 'search' || (action === 'list' && args.owner)) {
+        if (action === 'list' && !isLogin(args.owner as string)) return err('bad-args', 'Invalid repository owner.')
+        const query = action === 'search' ? optionalString(args, 'query') : 'user:' + String(args.owner) + ' fork:true'
+        if (!query) return err('bad-args', 'Provide a repository query.')
+        const { items, ...meta } = await findRepositories(query, args, opts)
+        return { status: 'ok', action, ...meta, repositories: items }
       }
       if (action === 'list') {
-        const owner = optionalString(args, 'owner')
-        const cmd = ['repo', 'list']
-        if (owner !== undefined) cmd.push(owner)
-        cmd.push('--limit', String(limit), '--json', 'nameWithOwner,description,isPrivate,updatedAt,primaryLanguage,url')
-        const items = await ghJson<RepoView[]>(cmd, opts)
-        return {
-          status: 'ok',
-          action,
-          count: items.length,
-          repositories: items.map((item) => ({
-            repo: item.nameWithOwner ?? '',
-            description: item.description ?? '',
-            private: item.isPrivate === true,
-            language: item.primaryLanguage?.name ?? '',
-            updatedAt: item.updatedAt ?? '',
-            url: item.url ?? '',
-          })),
-        }
+        const page = pagination(args)
+        const list = await ghApi<Repository[]>('user/repos?sort=updated&' + page.query, opts)
+        return { status: 'ok', action, ...page.meta(list.length), repositories: list.map(repository) }
       }
       const resolution = await resolveRepo(runtime, exec, args.repo)
       if (!resolution.ok) return resolution.error
-      const repo = await ghJson<RepoView>(
-        ['repo', 'view', resolution.repo, '--json', 'nameWithOwner,description,defaultBranchRef,isPrivate,stargazerCount,forkCount,url,updatedAt,pushedAt,primaryLanguage,licenseInfo,repositoryTopics'],
-        opts,
-      )
+      const data = await ghApi<Repository>('repos/' + resolution.repo, opts)
       return {
-        status: 'ok',
-        action,
-        repo: repo.nameWithOwner ?? resolution.repo,
-        description: repo.description ?? '',
-        private: repo.isPrivate === true,
-        defaultBranch: repo.defaultBranchRef?.name ?? '',
-        stars: repo.stargazerCount ?? 0,
-        forks: repo.forkCount ?? 0,
-        language: repo.primaryLanguage?.name ?? '',
-        license: repo.licenseInfo?.name ?? '',
-        topics: (repo.repositoryTopics ?? []).map((topic) => topic.name ?? '').filter(Boolean),
-        updatedAt: repo.updatedAt ?? '',
-        pushedAt: repo.pushedAt ?? '',
-        url: repo.url ?? `${webBase(auth.auth.host)}/${resolution.repo}`,
+        status: 'ok', action, ...repository(data), defaultBranch: data.default_branch, forks: data.forks_count,
+        license: data.license?.name ?? '', topics: data.topics ?? [], pushedAt: data.pushed_at,
       }
     },
   }
 }
 
-/** A GitHub contents-API entry. */
 interface ContentEntry {
-  type?: string
-  name?: string
-  path?: string
-  sha?: string
-  size?: number
+  type: string
+  name: string
+  path: string
+  sha: string
+  size: number
   encoding?: string
   content?: string
-  download_url?: string | null
-  submodule_git_url?: string | null
+  submodule_git_url?: string
 }
 
-/**
- * `gh_file` — read a file or list a directory in any repository.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function fileTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_file',
-    description: 'Read a file (UTF-8 text or metadata for binaries) or list a directory in any repository the account can see, at any ref. '
-      + 'Use `gh_tree` for a whole repository tree and `gh_search` for code search.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-        path: { type: 'string', description: 'Repository-relative path. Empty means the repository root.' },
-        ref: { type: 'string', description: 'Branch, tag, or commit SHA. Defaults to the default branch.' },
-      },
-    },
+    name: 'bgh_file',
+    description: 'Read UTF-8 text at a ref or list a repository directory. For long files continue from startLine (1-based).',
+    parameters: parameters({
+      repo: repoField, path: { type: 'string', description: 'Relative path, empty for repository root.' },
+      ref: { type: 'string' }, startLine: { type: 'integer' }, endLine: { type: 'integer' },
+    }),
     output: OUTPUT,
     timeoutMs: 60_000,
     async execute(args, exec) {
+      const path = optionalString(args, 'path') ?? ''
+      if (path && !isRepoPath(path)) return err('bad-args', 'Use a repository-relative file path.')
+      const start = optionalInt(args, 'startLine', 1, Number.MAX_SAFE_INTEGER)
+      const end = optionalInt(args, 'endLine', Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)
+      if (end < start) return err('bad-args', 'endLine must be greater than or equal to startLine.')
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
       const resolution = await resolveRepo(runtime, exec, args.repo)
       if (!resolution.ok) return resolution.error
-      const path = optionalString(args, 'path') ?? ''
       const ref = optionalString(args, 'ref')
-      const query = ref !== undefined ? `?ref=${encodeURIComponent(ref)}` : ''
-      const endpoint = `repos/${resolution.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}${query}`
-      const data = await ghApi<ContentEntry | ContentEntry[]>(endpoint, { token: auth.auth.token, host: auth.auth.host, signal: exec.signal })
+      const endpoint = 'repos/' + resolution.repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/')
+      const data = await ghApi<ContentEntry | ContentEntry[]>(endpoint + (ref ? '?ref=' + encodeURIComponent(ref) : ''),
+        { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs })
+      const result = { status: 'ok', repo: resolution.repo, path: path || '/' }
       if (Array.isArray(data)) {
-        return {
-          status: 'ok',
-          kind: 'directory',
-          repo: resolution.repo,
-          path: path === '' ? '/' : path,
-          entries: data.map((entry) => ({
-            name: entry.name ?? '',
-            path: entry.path ?? '',
-            type: entry.type ?? '',
-            size: entry.size ?? 0,
-            sha: entry.sha ?? '',
-          })),
-        }
+        const entries = data.map(({ name, path, type, size, sha }) => ({ name, path, type, size, sha }))
+        return { ...result, kind: 'directory', entries, truncated: data.length >= 1000 }
       }
-      if (data.type === 'dir') {
-        return { status: 'ok', kind: 'directory', repo: resolution.repo, path: data.path ?? path, entries: [] }
-      }
-      if (data.type === 'submodule') {
-        return { status: 'ok', kind: 'submodule', repo: resolution.repo, path: data.path ?? path, url: data.submodule_git_url ?? '' }
-      }
-      const encoding = data.encoding ?? ''
-      if (encoding !== 'base64' || typeof data.content !== 'string') {
-        return {
-          status: 'ok',
-          kind: 'binary',
-          repo: resolution.repo,
-          path: data.path ?? path,
-          size: data.size ?? 0,
-          sha: data.sha ?? '',
-          downloadUrl: data.download_url ?? '',
-          note: 'the contents API did not return inline text (binary or too large)',
-        }
+      const item = { ...result, sha: data.sha, size: data.size }
+      // GitHub can return signed download URLs for private files. Never put those in context.
+      if (data.type === 'submodule' || data.submodule_git_url) return { ...item, kind: 'submodule' }
+      if (data.encoding !== 'base64' || typeof data.content !== 'string') {
+        return { ...item, kind: 'binary', note: 'No inline data. The file may be too large.' }
       }
       const buffer = Buffer.from(data.content, 'base64')
-      const isBinary = buffer.subarray(0, 8_000).includes(0)
-      if (isBinary) {
-        return {
-          status: 'ok',
-          kind: 'binary',
-          repo: resolution.repo,
-          path: data.path ?? path,
-          size: data.size ?? buffer.length,
-          sha: data.sha ?? '',
-          downloadUrl: data.download_url ?? '',
-        }
+      if (buffer.includes(0)) return { ...item, kind: 'binary' }
+      const lines = redact(buffer.toString('utf8')).split('\n')
+      const budget = Math.max(1, runtime.config.maxReadChars - 500)
+      let next = start, length = 0
+      const parts: string[] = []
+      while (next <= Math.min(end, lines.length)) {
+        const line = lines[next - 1]!
+        if (length + line.length > budget && parts.length) break
+        parts.push(cap(line, budget))
+        length += line.length + 1
+        next++
       }
       return {
-        status: 'ok',
-        kind: 'file',
-        repo: resolution.repo,
-        path: data.path ?? path,
-        sha: data.sha ?? '',
-        size: data.size ?? buffer.length,
-        content: cap(buffer.toString('utf8'), runtime.config.maxReadChars),
+        ...item, kind: 'file', startLine: start, totalLines: lines.length, content: parts.join('\n'),
+        truncated: length > budget + 1 || next <= lines.length,
+        ...next <= lines.length ? { nextLine: next } : {},
       }
     },
   }
 }
 
-/** A git tree entry. */
 interface TreeEntry {
-  path?: string
-  type?: string
+  path: string
+  type: string
   size?: number
-  sha?: string
+  sha: string
 }
 
-/**
- * `gh_tree` — list a repository tree at a ref.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function treeTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_tree',
-    description: 'List the file tree of a repository at a branch, tag, or commit. Use it to discover paths before `gh_file`.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-        ref: { type: 'string', description: 'Branch, tag, or SHA. Defaults to the repository default branch.' },
-        recursive: { type: 'boolean', description: 'Walk subdirectories (default true).' },
-        maxEntries: { type: 'integer', description: 'Maximum entries to return (default 2000).' },
-      },
-    },
+    name: 'bgh_tree',
+    description: 'List a GitHub repository tree at a ref. Use path prefixes and short pages to find files.',
+    parameters: parameters({
+      repo: repoField, ref: { type: 'string' }, recursive: { type: 'boolean' }, prefix: { type: 'string' },
+      page: pageFields.page, maxEntries: { type: 'integer', description: 'Page size, default 200, max 2000.' },
+    }),
     output: OUTPUT,
     timeoutMs: 60_000,
     async execute(args, exec) {
@@ -332,129 +205,96 @@ export function treeTool(runtime: ToolRuntime): ToolDefinitionLike {
       if (!auth.ok) return auth.error
       const resolution = await resolveRepo(runtime, exec, args.repo)
       if (!resolution.ok) return resolution.error
-      const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal }
-      const ref = optionalString(args, 'ref') ?? await (async () => {
-        const repo = await ghApi<{ default_branch?: string }>(`repos/${resolution.repo}`, opts)
-        return repo.default_branch ?? 'HEAD'
-      })()
-      const recursive = args.recursive !== false
-      const suffix = recursive ? '?recursive=1' : ''
-      const tree = await ghApi<{ tree?: TreeEntry[]; truncated?: boolean; sha?: string }>(
-        `repos/${resolution.repo}/git/trees/${encodeURIComponent(ref)}${suffix}`,
-        opts,
-      )
-      const max = optionalInt(args, 'maxEntries', 2_000, 20_000)
-      const entries = (tree.tree ?? []).slice(0, max)
+      const ref = optionalString(args, 'ref') ?? 'HEAD'
+      const data = await ghApi<{ tree: TreeEntry[]; truncated?: boolean; sha: string }>(
+        'repos/' + resolution.repo + '/git/trees/' + encodeURIComponent(ref) + (args.recursive === false ? '' : '?recursive=1'),
+        { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs })
+      const size = optionalInt(args, 'maxEntries', 200, 2000)
+      const page = optionalInt(args, 'page', 1, Number.MAX_SAFE_INTEGER)
+      const prefix = optionalString(args, 'prefix')
+      const all = prefix ? data.tree.filter(entry => entry.path.startsWith(prefix)) : data.tree
+      const entries = all.slice((page - 1) * size, page * size).map(({ path, type, size }) => ({ path, type, size }))
+      const more = page * size < all.length
       return {
-        status: 'ok',
-        repo: resolution.repo,
-        ref,
-        sha: tree.sha ?? '',
-        truncated: tree.truncated === true || (tree.tree?.length ?? 0) > entries.length,
-        count: entries.length,
-        entries: entries.map((entry) => ({ path: entry.path ?? '', type: entry.type ?? '', size: entry.size ?? 0 })),
+        status: 'ok', repo: resolution.repo, ref, sha: data.sha, truncated: !!data.truncated || more,
+        count: entries.length, entries, page, ...more ? { nextPage: page + 1 } : {},
       }
     },
   }
 }
 
-/**
- * `gh_search` — search code, issues, pull requests, commits, or repositories.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
+interface Commit {
+  sha: string
+  commit: { message: string; author?: { name?: string; date?: string } }
+  html_url: string
+  stats?: { additions: number; deletions: number; total: number }
+  files?: Array<{ filename: string; status: string; additions: number; deletions: number; patch?: string }>
+}
+
+function summary(item: Commit) {
+  return {
+    sha: item.sha, message: cap(item.commit.message.split('\n')[0] ?? '', 500),
+    author: item.commit.author?.name, date: item.commit.author?.date, url: item.html_url,
+  }
+}
+
+interface SearchItem extends Commit {
+  path?: string
+  title?: string
+  number?: number
+  state?: string
+  repository?: { full_name: string }
+  repository_url?: string
+  updated_at?: string
+}
+
 export function searchTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_search',
-    description: 'Search GitHub: `code` across repositories, `issues`, `prs`, `commits`, or `repos`. '
-      + 'Supports GitHub search qualifiers such as `repo:owner/name`, `is:open`, `author:name`, `language:ts`.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        kind: { type: 'string', enum: ['code', 'issues', 'prs', 'commits', 'repos'], description: 'What to search. Defaults to `code`.' },
-        query: { type: 'string', description: 'Search query, including any GitHub qualifiers.' },
-        limit: { type: 'integer', description: 'Maximum results (default 20, max 100).' },
-      },
-      required: ['query'],
-    },
+    name: 'bgh_search',
+    description: 'Search GitHub with qualifiers, e.g. repo:owner/name is:open. Results are paged and limited by GitHub to 1000.',
+    parameters: parameters({
+      kind: { type: 'string', enum: ['code', 'issues', 'prs', 'commits', 'repos'] }, query: { type: 'string' }, ...pageFields,
+    }, ['query']),
     output: OUTPUT,
     timeoutMs: 60_000,
     async execute(args, exec) {
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
-      const query = requiredString(args, 'query')
-      if (query === null) return err('bad-args', '`query` is required')
-      const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal }
-      const kind = optionalString(args, 'kind') ?? 'code'
-      const limit = optionalInt(args, 'limit', 20, 100)
+      const opts = { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs }
+      const kind = args.kind ?? 'code'
+      const query = args.query as string
       if (kind === 'repos') {
-        const items = await ghJson<RepoSearchItem[]>(['search', 'repos', query, '--limit', String(limit), '--json', 'fullName,description,stargazersCount,url,isPrivate'], opts)
-        return { status: 'ok', kind, count: items.length, results: items.map((item) => ({ repo: item.fullName ?? '', description: item.description ?? '', stars: item.stargazersCount ?? 0, private: item.isPrivate === true, url: item.url ?? '' })) }
+        const { items, ...meta } = await findRepositories(query, args, opts)
+        return { status: 'ok', kind, ...meta, results: items }
       }
-      if (kind === 'code') {
-        const items = await ghJson<Array<{ path?: string; repository?: { nameWithOwner?: string }; url?: string }>>(
-          ['search', 'code', query, '--limit', String(limit), '--json', 'path,repository,url'],
-          opts,
-        )
-        return {
-          status: 'ok',
-          kind,
-          count: items.length,
-          results: items.map((item) => ({ repo: item.repository?.nameWithOwner ?? '', path: item.path ?? '', url: item.url ?? '' })),
-        }
-      }
-      if (kind === 'commits') {
-        const items = await ghJson<Array<{ sha?: string; repository?: { nameWithOwner?: string }; commit?: { message?: string; author?: { date?: string } } }>>(
-          ['search', 'commits', query, '--limit', String(limit), '--json', 'sha,repository,commit'],
-          opts,
-        )
-        return {
-          status: 'ok',
-          kind,
-          count: items.length,
-          results: items.map((item) => ({ repo: item.repository?.nameWithOwner ?? '', sha: item.sha ?? '', message: (item.commit?.message ?? '').split('\n')[0] ?? '', date: item.commit?.author?.date ?? '' })),
-        }
-      }
-      const sub = kind === 'prs' ? 'prs' : 'issues'
-      const items = await ghJson<Array<{ number?: number; title?: string; state?: string; repository?: { nameWithOwner?: string }; url?: string; updatedAt?: string }>>(
-        ['search', sub, query, '--limit', String(limit), '--json', 'number,title,state,repository,url,updatedAt'],
-        opts,
-      )
+      const page = pagination(args)
+      const qualifier = kind === 'prs' ? ' is:pr' : kind === 'issues' ? ' is:issue' : ''
+      const path = 'search/' + (qualifier ? 'issues' : String(kind)) + '?q=' + encodeURIComponent(query + qualifier) + '&' + page.query
+      const data = await ghApi<SearchPage<SearchItem>>(path, opts)
+      const results = data.items.map(item => {
+        const name = item.repository?.full_name ?? item.repository_url?.split('/').slice(-2).join('/') ?? ''
+        const repo = isRepository(name) ? name : ''
+        if (kind === 'code') return { repo, path: item.path, url: item.html_url }
+        if (kind === 'commits') return { repo, ...summary(item) }
+        return { repo, number: item.number, title: item.title, state: item.state, updatedAt: item.updated_at, url: item.html_url }
+      })
       return {
-        status: 'ok',
-        kind,
-        count: items.length,
-        results: items.map((item) => ({ repo: item.repository?.nameWithOwner ?? '', number: item.number ?? 0, title: item.title ?? '', state: item.state ?? '', updatedAt: item.updatedAt ?? '', url: item.url ?? '' })),
+        status: 'ok', kind, ...page.meta(results.length, Math.min(data.total_count, 1000)),
+        incomplete: data.incomplete_results || data.total_count > 1000, results,
       }
     },
   }
 }
 
-/**
- * `gh_commit` — read a commit, list history, or compare two refs.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function commitTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
-    name: 'gh_commit',
-    description: 'Read commits: `get` one commit with its changed files, `list` history (optionally for one path), or `compare` two refs. '
-      + 'Creating commits is done with `gh_push_files`.',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', enum: ['get', 'list', 'compare'], description: 'What to do. Defaults to `get`.' },
-        repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-        sha: { type: 'string', description: 'Commit SHA for `get`.' },
-        ref: { type: 'string', description: 'Branch or SHA to list history from.' },
-        path: { type: 'string', description: 'Restrict history to one path.' },
-        base: { type: 'string', description: 'Base ref for `compare`.' },
-        head: { type: 'string', description: 'Head ref for `compare`.' },
-        limit: { type: 'integer', description: 'Maximum commits (default 20, max 100).' },
-      },
-    },
+    name: 'bgh_commit',
+    description: 'Read a commit (sha), list history (ref/path), or compare two refs (base/head). Request includePatch for code.',
+    parameters: parameters({
+      action: { type: 'string', enum: ['get', 'list', 'compare'] }, repo: repoField, sha: { type: 'string' },
+      ref: { type: 'string' }, path: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' },
+      includePatch: { type: 'boolean' }, ...pageFields,
+    }),
     output: OUTPUT,
     timeoutMs: 60_000,
     async execute(args, exec) {
@@ -462,79 +302,41 @@ export function commitTool(runtime: ToolRuntime): ToolDefinitionLike {
       if (!auth.ok) return auth.error
       const resolution = await resolveRepo(runtime, exec, args.repo)
       if (!resolution.ok) return resolution.error
-      const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal }
-      const action = optionalString(args, 'action') ?? 'get'
-      const limit = optionalInt(args, 'limit', 20, 100)
+      const opts = { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs }
+      const action = args.action ?? 'get'
+      const page = pagination(args)
+      const baseUrl = 'repos/' + resolution.repo
+      const result = { status: 'ok', action, repo: resolution.repo }
+      let remaining = runtime.config.maxDiffChars
+      const files = (items: Commit['files']) => (items ?? []).map(file => {
+        const part = args.includePatch && file.patch && remaining > 0 ? cap(file.patch, remaining) : undefined
+        if (part) remaining -= part.length
+        return { path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, patch: part }
+      })
       if (action === 'compare') {
-        const base = requiredString(args, 'base')
-        const head = requiredString(args, 'head')
-        if (base === null || head === null) return err('bad-args', '`base` and `head` are required for `compare`')
+        const base = optionalString(args, 'base'), head = optionalString(args, 'head')
+        if (!base || !head) return err('bad-args', 'Comparisons require base and head.')
         const data = await ghApi<{
-          status?: string
-          ahead_by?: number
-          behind_by?: number
-          total_commits?: number
-          commits?: Array<{ sha?: string; commit?: { message?: string; author?: { name?: string; date?: string } } }>
-          files?: Array<{ filename?: string; status?: string; additions?: number; deletions?: number }>
-        }>(`repos/${resolution.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, opts)
+          status: string; ahead_by: number; behind_by: number; total_commits: number; commits: Commit[]; files: Commit['files']
+        }>(baseUrl + '/compare/' + encodeURIComponent(base) + '...' + encodeURIComponent(head) + '?' + page.query, opts)
         return {
-          status: 'ok',
-          action,
-          repo: resolution.repo,
-          base,
-          head,
-          comparison: data.status ?? '',
-          aheadBy: data.ahead_by ?? 0,
-          behindBy: data.behind_by ?? 0,
-          totalCommits: data.total_commits ?? 0,
-          commits: (data.commits ?? []).slice(-limit).map((commit) => ({ sha: commit.sha ?? '', message: (commit.commit?.message ?? '').split('\n')[0] ?? '', author: commit.commit?.author?.name ?? '', date: commit.commit?.author?.date ?? '' })),
-          files: (data.files ?? []).slice(0, 100).map((file) => ({ path: file.filename ?? '', status: file.status ?? '', additions: file.additions ?? 0, deletions: file.deletions ?? 0 })),
+          ...result, base, head, comparison: data.status, aheadBy: data.ahead_by, behindBy: data.behind_by, totalCommits: data.total_commits,
+          ...page.meta(data.commits.length, data.total_commits), commits: data.commits.map(summary), files: files(data.files),
         }
       }
       if (action === 'list') {
-        const params = new URLSearchParams({ per_page: String(limit) })
-        const path = optionalString(args, 'path')
-        if (path !== undefined) params.set('path', path)
-        const ref = optionalString(args, 'ref')
-        if (ref !== undefined) params.set('sha', ref)
-        const items = await ghApi<Array<{ sha?: string; commit?: { message?: string; author?: { name?: string; date?: string } }; html_url?: string }>>(
-          `repos/${resolution.repo}/commits?${params.toString()}`,
-          opts,
-        )
-        return {
-          status: 'ok',
-          action,
-          repo: resolution.repo,
-          count: items.length,
-          commits: items.map((item) => ({ sha: item.sha ?? '', message: (item.commit?.message ?? '').split('\n')[0] ?? '', author: item.commit?.author?.name ?? '', date: item.commit?.author?.date ?? '', url: item.html_url ?? '' })),
-        }
+        const params = new URLSearchParams(page.query)
+        if (args.path) params.set('path', String(args.path))
+        if (args.ref) params.set('sha', String(args.ref))
+        const commits = await ghApi<Commit[]>(baseUrl + '/commits?' + params.toString(), opts)
+        return { ...result, ...page.meta(commits.length), commits: commits.map(summary) }
       }
-      const sha = requiredString(args, 'sha') ?? optionalString(args, 'ref')
-      if (sha === null || sha === undefined) return err('bad-args', '`sha` is required for `get`')
-      const data = await ghApi<{
-        sha?: string
-        html_url?: string
-        commit?: { message?: string; author?: { name?: string; email?: string; date?: string }; committer?: { date?: string } }
-        stats?: { additions?: number; deletions?: number; total?: number }
-        files?: Array<{ filename?: string; status?: string; additions?: number; deletions?: number; patch?: string }>
-      }>(`repos/${resolution.repo}/commits/${encodeURIComponent(sha)}`, opts)
+      const sha = optionalString(args, 'sha') ?? optionalString(args, 'ref')
+      if (!sha) return err('bad-args', 'Specify a commit sha or ref.')
+      const item = await ghApi<Commit>(baseUrl + '/commits/' + encodeURIComponent(sha) + '?' + page.query, opts)
       return {
-        status: 'ok',
-        action,
-        repo: resolution.repo,
-        sha: data.sha ?? sha,
-        message: data.commit?.message ?? '',
-        author: data.commit?.author?.name ?? '',
-        date: data.commit?.author?.date ?? '',
-        url: data.html_url ?? '',
-        stats: data.stats ?? {},
-        files: (data.files ?? []).slice(0, 100).map((file) => ({
-          path: file.filename ?? '',
-          status: file.status ?? '',
-          additions: file.additions ?? 0,
-          deletions: file.deletions ?? 0,
-          ...file.patch !== undefined ? { patch: cap(file.patch, runtime.config.maxDiffChars / 4) } : {},
-        })),
+        ...result, ...summary(item), message: item.commit.message, stats: item.stats,
+        ...page.meta(item.files?.length ?? 0), files: files(item.files), diffTruncated: remaining < 0,
       }
     },
   }

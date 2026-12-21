@@ -1,0 +1,162 @@
+/** The browser selects an operation and typed fields, never a CLI flag, host or endpoint. */
+import type { Check, ListQuery, Page, ReadParams, ReadRequest, ReadResults, Target } from './contracts.js'
+import { githubHost } from './config.js'
+import { GhError, ghApi, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
+import { change, check, count, detail, entry, label, login, malformed, note, repository, row, rows } from './projections.js'
+
+const TARGET = ['repo', 'kind', 'number']
+const FIELDS: Record<keyof ReadParams, string[]> = {
+  repos: ['query', 'page'], repository: ['repo'],
+  list: ['repo', 'kind', 'state', 'sort', 'filter', 'query', 'page'],
+  detail: TARGET, notes: [...TARGET, 'section', 'page'], files: [...TARGET, 'page'], checks: TARGET,
+  labels: ['repo', 'page'], assignees: ['repo', 'page'],
+}
+const SEARCH_SIZE = 25
+const SEARCH_LIMIT = 1000
+const FILES_SIZE = 10
+const FILES_LIMIT = 3000
+const MAX_PAGES = 1000
+
+function invalid(): never {
+  throw new GhError('validation', 'Invalid GitHub query, repository, item or page.')
+}
+
+function validate(req: ReadRequest) {
+  if (!req || typeof req !== 'object' || Array.isArray(req)
+    || typeof req.op !== 'string' || !Object.hasOwn(FIELDS, req.op)) invalid()
+  const keys = FIELDS[req.op]
+  if (Object.keys(req).length !== keys.length + 1 || keys.some(key => !Object.hasOwn(req, key))) invalid()
+  if ('repo' in req && !isRepository(req.repo)) invalid()
+  if ('kind' in req && req.kind !== 'issue' && req.kind !== 'pr') invalid()
+  if ('number' in req && (!Number.isSafeInteger(req.number) || req.number < 1 || req.number > 2_147_483_647)) invalid()
+  if ('query' in req && (typeof req.query !== 'string' || req.query.length > 200
+    || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(req.query) || redact(req.query) !== req.query)) invalid()
+  if ('page' in req) {
+    const max = req.op === 'list' || (req.op === 'repos' && req.query.trim()) ? SEARCH_LIMIT / SEARCH_SIZE
+      : req.op === 'files' ? FILES_LIMIT / FILES_SIZE : MAX_PAGES
+    if (!Number.isSafeInteger(req.page) || req.page < 1 || req.page > max) invalid()
+  }
+  if (req.op === 'list') {
+    if (!['open', 'closed', 'merged', 'all'].includes(req.state)
+      || !['created', 'updated', 'comments'].includes(req.sort)
+      || !['all', 'mine', 'assigned', 'review'].includes(req.filter)
+      || (req.kind === 'issue' && (req.state === 'merged' || req.filter === 'review'))) invalid()
+  }
+  if (req.op === 'notes' && !['comments', 'reviews', 'inline'].includes(req.section)) invalid()
+  if ((req.op === 'checks' || req.op === 'files' || (req.op === 'notes' && req.section !== 'comments'))
+    && req.kind !== 'pr') invalid()
+}
+
+/** Treat input as text. Neither search qualifiers nor OR can widen the fixed repository scope. */
+function literal(query: string): string {
+  const words = query.normalize('NFKC').replace(/["\\]/gu, ' ').trim().replace(/\s+/gu, ' ')
+  if (!words || words.length > 200) invalid()
+  return '"' + words + '"'
+}
+
+function issueQuery(req: ListQuery): string {
+  const terms = ['repo:' + req.repo, 'is:' + req.kind]
+  if (req.state !== 'all') terms.push('is:' + req.state)
+  if (req.kind === 'pr' && req.state === 'closed') terms.push('is:unmerged')
+  if (req.filter === 'mine') terms.push('author:@me')
+  if (req.filter === 'assigned') terms.push('assignee:@me')
+  if (req.filter === 'review') terms.push('review-requested:@me')
+  if (req.query.trim()) terms.push(literal(req.query))
+  return terms.join(' ')
+}
+
+type Projection<T> = (value: Record<string, unknown>) => T
+
+function searchResults<T>(value: unknown, page: number, project: Projection<T>): Page<T> {
+  const response = row(value)
+  const total = count(response.total_count)
+  const data = rows(response.items)
+  if (data.length > SEARCH_SIZE) malformed()
+  return {
+    items: data.map(project), total,
+    more: data.length > 0 && page * SEARCH_SIZE < Math.min(total, SEARCH_LIMIT),
+    incomplete: response.incomplete_results === true || total > SEARCH_LIMIT,
+  }
+}
+
+type Reader = {
+  api(path: string, options: GhOptions): Promise<unknown>
+  run(args: string[], options: GhOptions): Promise<GhResult>
+}
+
+async function checks(target: Target, opts: GhOptions, cli: Reader): Promise<Check[]> {
+  const result = await cli.run([
+    'pr', 'checks', String(target.number), '--repo', githubHost(opts.host) + '/' + target.repo,
+    '--json', 'name,workflow,state,bucket,link',
+  ], opts)
+  if (result.code !== 0) {
+    // CLI versions differ on the exit status of pending/failed checks.
+    if (result.code === 1 && /^no checks reported on the '.+' branch$/u.test(result.stderr.trim())) return []
+    if (![1, 8].includes(result.code) || result.stderr.trim() || !result.stdout.trimStart().startsWith('[')) {
+      throw ghFailure(result)
+    }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(result.stdout)
+  } catch {
+    malformed()
+  }
+  const data = rows(parsed)
+  if (!data.length && result.code !== 0) throw ghFailure(result)
+  return data.map(check)
+}
+
+/** All read operations use a single bounded page. Tests substitute a recording transport. */
+export async function readGitHub(
+  request: ReadRequest,
+  opts: GhOptions,
+  cli: Reader = { api: ghApi, run: runGh },
+): Promise<ReadResults[keyof ReadResults]> {
+  validate(request)
+  const get = (path: string) => cli.api(path, opts)
+  async function page<T>(path: string, index: number, size: number, project: Projection<T>, max = MAX_PAGES): Promise<Page<T>> {
+    const params = new URLSearchParams({ per_page: String(size), page: String(index) })
+    const data = rows(await get(path + (path.includes('?') ? '&' : '?') + params))
+    if (data.length > size) malformed()
+    const result: Page<T> = { items: data.map(project), more: data.length === size && index < max }
+    if (data.length === size && index === max) result.incomplete = true
+    return result
+  }
+  if (request.op === 'repos') {
+    const query = request.query.trim()
+    if (!query) return page('user/repos?sort=pushed&direction=desc', request.page, SEARCH_SIZE, repository)
+    if (isRepository(query)) {
+      if (request.page !== 1) invalid()
+      return { items: [repository(row(await get('repos/' + query)))], more: false }
+    }
+    const params = new URLSearchParams({
+      q: literal(query) + ' in:name fork:true', per_page: String(SEARCH_SIZE), page: String(request.page),
+    })
+    return searchResults(await get('search/repositories?' + params), request.page, repository)
+  }
+  const repoPath = 'repos/' + request.repo
+  switch (request.op) {
+    case 'repository': return repository(row(await get(repoPath)))
+    case 'labels': return page(repoPath + '/labels', request.page, 50, label)
+    case 'assignees': return page(repoPath + '/assignees', request.page, 50, login)
+    case 'list': {
+      const params = new URLSearchParams({
+        q: issueQuery(request), sort: request.sort, order: 'desc',
+        per_page: String(SEARCH_SIZE), page: String(request.page),
+      })
+      return searchResults(await get('search/issues?' + params), request.page, data => entry(data, request))
+    }
+    case 'detail': {
+      const path = repoPath + (request.kind === 'issue' ? '/issues/' : '/pulls/') + request.number
+      return detail(row(await get(path)), request)
+    }
+    case 'notes': {
+      const path = request.section === 'comments' ? repoPath + '/issues/' + request.number + '/comments'
+        : repoPath + '/pulls/' + request.number + (request.section === 'reviews' ? '/reviews' : '/comments')
+      return page(path, request.page, 20, note)
+    }
+    case 'files': return page(repoPath + '/pulls/' + request.number + '/files', request.page, FILES_SIZE, change, FILES_LIMIT / FILES_SIZE)
+    case 'checks': return checks(request, opts, cli)
+  }
+}

@@ -1,251 +1,165 @@
-/**
- * The browser half's HTTP surface.
- *
- * The login panel and settings card talk to these routes over same-origin
- * `fetch`. The token never crosses this boundary: responses carry status,
- * login, scopes, and the device-flow code only.
- * @module dsh-gh/routes
- */
-import { randomUUID } from 'node:crypto'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ghAuthStatus, recordFromToken, startDeviceFlow, validateToken, type DeviceFlowSession } from './auth.js'
+/** Transport-independent, owner-only Fetch route below DSH's authenticated /api. */
 import type { AuthStore } from './auth.js'
-import { runGh } from './gh.js'
 import type { ResolvedConfig } from './config.js'
+import type { PanelResults, RequestData, ResponseData, Status } from './contracts.js'
+import { GhError, isLogin, redact } from './gh.js'
+import { readWorkspace } from './git.js'
+import { readGitHub } from './reads.js'
+import { WritePreviews } from './writes.js'
 
-/** Route prefix owned by this plugin. */
-export const ROUTE_PREFIX = '/dsh-gh'
+export const PANEL_ROUTE = '/api/dsh-better-github'
+const MAX_REQUEST = 320 * 1024
 
-/** The web server seam this plugin consumes. */
-interface WebServerLike {
-  register(spec: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void }): () => void
-}
-
-/** One in-flight device flow. */
-interface PendingDevice {
-  session: DeviceFlowSession
-  expiresAt: number
-}
-
-/** Write a JSON response. */
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const payload = Buffer.from(JSON.stringify(body), 'utf8')
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(payload.length),
-    'cache-control': 'no-store',
-  })
-  res.end(payload)
-}
-
-/** Read a bounded JSON request body. */
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string)
-    size += buffer.length
-    if (size > 64 * 1024) throw new Error('request body is too large')
-    chunks.push(buffer)
-  }
-  if (size === 0) return {}
-  const text = Buffer.concat(chunks).toString('utf8')
-  const parsed: unknown = JSON.parse(text)
-  return typeof parsed === 'object' && parsed !== null ? parsed as Record<string, unknown> : {}
-}
-
-/** Reject cross-site mutations. */
-function sameOrigin(req: IncomingMessage): boolean {
-  const origin = req.headers.origin
-  if (typeof origin !== 'string' || origin === '') return true
-  const host = req.headers.host
-  if (typeof host !== 'string' || host === '') return false
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
+export interface Connection {
+  fetch: {
+    register(route: {
+      path: string
+      methods: ['POST']
+      requestBody: 'streaming'
+      fetch(request: Request): Promise<Response>
+    }): () => Promise<void>
   }
 }
 
-/** Services and state the routes need. */
-export interface RouteDeps {
+interface RouteDeps {
   config: ResolvedConfig
   store: AuthStore
-  /** Cached `gh` availability probe. */
-  ghProbe: () => Promise<{ installed: boolean; authenticated: boolean; login: string }>
+  /** Only resolve registered workspace ids. Never take a path from the browser. */
+  workspacePath(id: string): string | undefined
 }
 
-/**
- * Register the plugin's HTTP routes.
- * @param ctx - plugin context exposing `webServer`.
- * @param deps - configuration, credential store, and the gh probe.
- * @returns the effect disposer.
- */
-export function registerRoutes(ctx: { webServer: WebServerLike }, deps: RouteDeps): () => void {
-  const pending = new Map<string, PendingDevice>()
+function failure(code: string): never {
+  throw new GhError(code, 'Invalid panel request.')
+}
 
-  const status = async () => {
-    const record = await deps.store.load()
-    const probe = await deps.ghProbe()
+function json(payload: ResponseData, status = 200): Response {
+  return Response.json(payload, {
+    status,
+    headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  })
+}
+
+type Envelope = { data: RequestData; login?: string }
+
+async function parse(request: Request, signal: AbortSignal): Promise<Envelope> {
+  if (request.method !== 'POST' || request.headers.get('x-dsh-better-github') !== '1'
+    || request.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json'
+    || request.headers.get('sec-fetch-site') === 'cross-site') failure('forbidden')
+  if (Number(request.headers.get('content-length')) > MAX_REQUEST) failure('too-large')
+  const reader = request.body?.getReader()
+  if (!reader) failure('validation')
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      length += chunk.value.byteLength
+      if (length > MAX_REQUEST) {
+        void reader.cancel().catch(() => {})
+        failure('too-large')
+      }
+      chunks.push(chunk.value)
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    reader.releaseLock()
+  }
+  signal.throwIfAborted()
+  let payload: Envelope
+  try {
+    payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+  } catch {
+    failure('validation')
+  }
+  if (!payload || !payload.data || typeof payload.data.op !== 'string') failure('validation')
+  const { data, login } = payload
+  if (Object.keys(payload).some(key => key !== 'login' && key !== 'data')
+    || (login !== undefined && !isLogin(login))) failure('validation')
+  const only = (...fields: string[]) => {
+    if (Object.keys(data).some(key => key !== 'op' && !fields.includes(key))) failure('validation')
+  }
+  if (data.op === 'status') {
+    only('workspaceId', 'refresh')
+    if (data.refresh !== undefined && typeof data.refresh !== 'boolean') failure('validation')
+  }
+  if (data.op === 'preview') only('mutation')
+  if (data.op === 'confirm' || data.op === 'dismiss') {
+    only('ticket')
+    if (typeof data.ticket !== 'string' || !data.ticket || data.ticket.length > 64) failure('validation')
+  }
+  return payload
+}
+
+/** All route state belongs to one injection of the connection service. */
+export function panelRoute({ config, store, workspacePath }: RouteDeps) {
+  const lifetime = new AbortController()
+  const previews = new WritePreviews(config, store)
+  let inFlight = 0
+
+  async function status(data: Extract<RequestData, { op: 'status' }>, signal: AbortSignal): Promise<Status> {
+    const { workspaceId, refresh } = data
+    if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.length > 256)) failure('validation')
+    const path = (workspaceId ? workspacePath(workspaceId) : undefined) || config.workspaceDir
+    const [account, checkout] = await Promise.all([
+      store.status(signal, refresh === true),
+      path ? readWorkspace(path, signal, config.host) : undefined,
+    ])
+    const { repo = null, branch = null, remote = null } = checkout ?? {}
     return {
-      connected: record !== null,
-      login: record?.login ?? '',
-      host: record?.host ?? deps.config.host,
-      scopes: record?.scopes ?? [],
-      tokenType: record?.tokenType ?? '',
-      gh: probe,
-      oauth: {
-        clientIdConfigured: deps.config.oauthClientId !== '',
-        scopes: deps.config.oauthScopes,
+      ...account, host: config.host, allowedActions: config.allowedActions, readOnly: config.readOnly,
+      workspace: {
+        repo: repo && redact(repo) === repo ? repo : null,
+        branch: branch && redact(branch) === branch ? branch : null,
+        remote: remote && redact(remote) === remote ? remote : null,
       },
-      readOnly: deps.config.readOnly,
     }
   }
 
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    void (async () => {
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
-      const path = url.pathname.startsWith(ROUTE_PREFIX) ? url.pathname.slice(ROUTE_PREFIX.length) || '/' : url.pathname
-      const method = (req.method ?? 'GET').toUpperCase()
-
-      if (method === 'GET' && (path === '/status' || path === '/')) {
-        json(res, 200, await status())
-        return
-      }
-      if (method !== 'POST') {
-        json(res, 405, { error: 'method not allowed' })
-        return
-      }
-      if (!sameOrigin(req)) {
-        json(res, 403, { error: 'cross-origin request refused' })
-        return
-      }
-
-      if (path === '/login/pat') {
-        const body = await readJson(req)
-        const token = typeof body.token === 'string' ? body.token.trim() : ''
-        if (token === '') {
-          json(res, 400, { error: 'a token is required' })
-          return
-        }
-        const check = await validateToken(token, deps.config.host)
-        if (!check.ok) {
-          json(res, 400, { error: check.message ?? 'the token was rejected by GitHub' })
-          return
-        }
-        await deps.store.save(recordFromToken(token, deps.config.host, 'pat', check))
-        json(res, 200, { ok: true, login: check.login ?? '', scopes: check.scopes ?? [] })
-        return
-      }
-
-      if (path === '/login/gh') {
-        const probe = await deps.ghProbe()
-        if (!probe.installed) {
-          json(res, 400, { error: 'the GitHub CLI (gh) is not installed' })
-          return
-        }
-        const result = await runGh(['auth', 'token', '--hostname', deps.config.host], { host: deps.config.host, timeoutMs: 15_000 })
-        const token = result.stdout.trim()
-        if (result.code !== 0 || token === '') {
-          json(res, 400, { error: 'the GitHub CLI is not signed in for this host' })
-          return
-        }
-        const check = await validateToken(token, deps.config.host)
-        if (!check.ok) {
-          json(res, 400, { error: check.message ?? 'the GitHub CLI token was rejected' })
-          return
-        }
-        await deps.store.save(recordFromToken(token, deps.config.host, 'gh', check))
-        json(res, 200, { ok: true, login: check.login ?? '', scopes: check.scopes ?? [] })
-        return
-      }
-
-      if (path === '/login/device/start') {
-        try {
-          const session = await startDeviceFlow({ clientId: deps.config.oauthClientId, host: deps.config.host, scopes: deps.config.oauthScopes })
-          const id = randomUUID()
-          pending.set(id, { session, expiresAt: Date.now() + session.start.expiresIn * 1000 })
-          for (const [key, value] of pending) {
-            if (value.expiresAt < Date.now()) pending.delete(key)
-          }
-          json(res, 200, { ok: true, sessionId: id, ...session.start })
-        } catch (error) {
-          json(res, 400, { error: (error as Error).message })
-        }
-        return
-      }
-
-      if (path === '/login/device/poll') {
-        const body = await readJson(req)
-        const id = typeof body.sessionId === 'string' ? body.sessionId : ''
-        const entry = pending.get(id)
-        if (entry === undefined) {
-          json(res, 404, { error: 'unknown or expired login session' })
-          return
-        }
-        if (entry.expiresAt < Date.now()) {
-          pending.delete(id)
-          json(res, 200, { status: 'expired' })
-          return
-        }
-        const poll = await entry.session.poll()
-        if (poll.status === 'success') {
-          pending.delete(id)
-          const check = await validateToken(poll.token, deps.config.host)
-          if (!check.ok) {
-            json(res, 200, { status: 'error', message: check.message ?? 'the token was rejected' })
-            return
-          }
-          await deps.store.save(recordFromToken(poll.token, deps.config.host, 'oauth', check))
-          json(res, 200, { status: 'success', login: check.login ?? '' })
-          return
-        }
-        json(res, 200, { status: poll.status, ...poll.status === 'error' ? { message: poll.message } : {} })
-        return
-      }
-
-      if (path === '/logout') {
-        await deps.store.clear()
-        json(res, 200, { ok: true })
-        return
-      }
-
-      json(res, 404, { error: 'not found' })
-    })().catch((error: unknown) => {
-      if (!res.headersSent) json(res, 500, { error: (error as Error).message })
-      else res.end()
-    })
+  async function dispatch({ data, login }: Envelope, signal: AbortSignal): Promise<PanelResults[keyof PanelResults]> {
+    if (data.op === 'status') return status(data, signal)
+    if (data.op === 'dismiss') {
+      previews.dismiss(data.ticket)
+      return null
+    }
+    if (!login || !isLogin(login)) failure('not-connected')
+    const current = await store.status(signal)
+    if (!current.login) failure('not-connected')
+    if (current.login !== login) failure('account-changed')
+    const options = { host: config.host, timeoutMs: config.commandTimeoutMs, signal }
+    switch (data.op) {
+      case 'preview': return previews.prepare(login, data.mutation, options)
+      case 'confirm': return previews.confirm(login, data.ticket, options)
+      case 'repos': case 'repository': case 'list': case 'detail': case 'notes':
+      case 'files': case 'checks': case 'labels': case 'assignees':
+        return readGitHub(data, options)
+      default: return failure('validation')
+    }
   }
 
-  return ctx.webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, handler })
-}
-
-/**
- * Probe the GitHub CLI once and cache the answer briefly.
- * @param host - the configured host.
- * @returns install/authentication facts for the login panel.
- */
-export function createGhProbe(host: string): () => Promise<{ installed: boolean; authenticated: boolean; login: string }> {
-  let cached: { at: number; value: { installed: boolean; authenticated: boolean; login: string } } | null = null
-  return async () => {
-    if (cached !== null && Date.now() - cached.at < 30_000) return cached.value
-    let installed = false
+  async function fetch(request: Request): Promise<Response> {
+    if (lifetime.signal.aborted) return json({ ok: false, code: 'cancelled' }, 503)
+    if (inFlight >= 12) return json({ ok: false, code: 'busy' }, 429)
+    inFlight++
     try {
-      const version = await runGh(['--version'], { host, timeoutMs: 5_000 })
-      installed = version.code === 0
-    } catch {
-      installed = false
+      const signal = AbortSignal.any([request.signal, lifetime.signal])
+      signal.throwIfAborted()
+      const payload = await parse(request, signal)
+      signal.throwIfAborted()
+      return json({ ok: true, value: await dispatch(payload, signal) })
+    } catch (error) {
+      const code = error instanceof GhError ? error.code : request.signal.aborted || lifetime.signal.aborted ? 'cancelled' : 'internal'
+      if (code === 'not-connected') store.invalidate()
+      return json({ ok: false, code }, code === 'forbidden' ? 403 : code === 'too-large' ? 413 : 400)
+    } finally {
+      inFlight--
     }
-    let authenticated = false
-    let login = ''
-    if (installed) {
-      const status = await ghAuthStatus(host)
-      const entry = status?.hosts?.[host]?.[0]
-      authenticated = entry?.state === 'success'
-      login = typeof entry?.login === 'string' ? entry.login : ''
-    }
-    const value = { installed, authenticated, login }
-    cached = { at: Date.now(), value }
-    return value
+  }
+
+  return {
+    fetch,
+    dispose() { lifetime.abort(); previews.dispose() },
   }
 }

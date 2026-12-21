@@ -1,107 +1,154 @@
-/** The action name each write tool maps to. */
-const ACTION_BY_TOOL = {
-    gh_pr_create: 'pr.create',
-    gh_pr_update: 'pr.update',
-    gh_pr_review: 'pr.review',
-    gh_pr_comment: 'pr.comment',
-    gh_pr_merge: 'pr.merge',
-    gh_issue_create: 'issue.create',
-    gh_issue_update: 'issue.update',
-    gh_push_files: 'push.files',
-    gh_git_push: 'push.git',
-    gh_workflow: 'workflow',
-    gh_api: 'api.write',
-};
-/** `gh_workflow` actions that only read and never need approval. */
-export const WORKFLOW_READ_ACTIONS = new Set(['list-workflows', 'list-runs', 'view-run', 'logs']);
-/**
- * Whether a tool call changes GitHub state.
- *
- * Most tools are wholly read-only or wholly mutating, but two are mixed:
- * `gh_workflow` only mutates for `rerun` and `dispatch`, and `gh_api` only
- * mutates for a method other than GET/HEAD. Classifying by argument keeps a
- * read of CI logs from raising a write prompt, and keeps a read-only
- * deployment able to inspect Actions.
- * @param tool - the tool name.
- * @param args - the call arguments.
- * @returns true when the call needs the approval gate.
- */
+import { GhError, redact } from './gh.js';
+import { InvalidWrite, prepareWrite } from './tools/prepare.js';
+import { cap, invalidArguments, withLifetime } from './tools/shared.js';
+const ACTIONS = new Map([
+    ['bgh_pr_create', 'pr.create'], ['bgh_pr_update', 'pr.update'], ['bgh_pr_review', 'pr.review'],
+    ['bgh_pr_comment', 'pr.comment'], ['bgh_pr_merge', 'pr.merge'],
+    ['bgh_issue_create', 'issue.create'], ['bgh_issue_update', 'issue.update'],
+    ['bgh_push_files', 'push.files'], ['bgh_git_push', 'push.git'], ['bgh_workflow', 'workflow'],
+]);
+export const WRITE_TOOLS = new Set(ACTIONS.keys());
+export const MIXED_TOOLS = new Set(['bgh_workflow']);
+const WORKFLOW_READ_ACTIONS = new Set(['list-workflows', 'list-runs', 'view-run', 'logs']);
 export function isMutatingCall(tool, args) {
-    if (tool === 'gh_workflow') {
-        const action = typeof args.action === 'string' && args.action.trim() !== '' ? args.action.trim() : 'list-runs';
-        return !WORKFLOW_READ_ACTIONS.has(action);
-    }
-    if (tool === 'gh_api') {
-        const method = String(args.method ?? 'GET').toUpperCase();
-        return method !== 'GET' && method !== 'HEAD';
-    }
-    return ACTION_BY_TOOL[tool] !== undefined;
+    if (tool === 'bgh_workflow')
+        return args?.action !== undefined &&
+            (typeof args.action !== 'string' || !WORKFLOW_READ_ACTIONS.has(args.action));
+    return ACTIONS.has(tool);
 }
-/**
- * Whether the configured allowlist permits an action.
- * @param config - plugin configuration.
- * @param action - the action name.
- * @returns true when `*` or the action itself is listed.
- */
 export function actionAllowed(config, action) {
-    return config.allowedActions.includes('*') || config.allowedActions.includes(action);
+    return !config.readOnly && (config.allowedActions.includes('*') || config.allowedActions.includes(action));
 }
-/**
- * Human-readable reason for one write prompt.
- * @param tool - tool name.
- * @param args - the frozen call arguments.
- * @returns the reason shown in the approval card.
- */
-export function approvalReason(tool, args) {
-    const repo = typeof args.repo === 'string' ? args.repo : 'the current repository';
-    const number = typeof args.number === 'number' ? ` #${args.number}` : '';
-    switch (tool) {
-        case 'gh_pr_create':
-            return `create pull request "${String(args.title ?? '')}" in ${repo}`;
-        case 'gh_pr_update':
-            return `update pull request${number} in ${repo}`;
-        case 'gh_pr_review':
-            return `submit review (${String(args.action ?? '')}) on pull request${number} in ${repo}`;
-        case 'gh_pr_comment':
-            return `comment on pull request${number} in ${repo}`;
-        case 'gh_pr_merge':
-            return `merge pull request${number} in ${repo} (${String(args.method ?? 'squash')})`;
-        case 'gh_issue_create':
-            return `create issue "${String(args.title ?? '')}" in ${repo}`;
-        case 'gh_issue_update':
-            return `update issue${number} in ${repo}`;
-        case 'gh_push_files':
-            return `commit ${Array.isArray(args.files) ? args.files.length : 0} file change(s) to ${String(args.branch ?? 'a branch')} in ${repo}`;
-        case 'gh_git_push':
-            return `push branch ${String(args.branch ?? '(current)')} of ${repo} to its remote${args.force === true ? ' with force-with-lease' : ''}`;
-        case 'gh_workflow':
-            return `run GitHub Actions action "${String(args.action ?? '')}" in ${repo}`;
-        case 'gh_api': {
-            const method = String(args.method ?? 'GET').toUpperCase();
-            return `call GitHub API ${method} ${String(args.path ?? '')}`;
+export function writeDenied(config, tool) {
+    if (config.readOnly)
+        return 'GitHub is read-only.';
+    const action = ACTIONS.get(tool);
+    if (!action || !actionAllowed(config, action))
+        return 'GitHub action "' + (action ?? tool) + '" is not in allowedActions.';
+    return undefined;
+}
+const VERBS = {
+    bgh_pr_create: ['Create pull request', '创建拉取请求'],
+    bgh_pr_update: ['Update pull request', '更新拉取请求'],
+    bgh_pr_review: ['Review pull request', '评审拉取请求'],
+    bgh_pr_comment: ['Comment on pull request', '评论拉取请求'],
+    bgh_pr_merge: ['Merge pull request', '合并拉取请求'],
+    bgh_issue_create: ['Create issue', '创建议题'],
+    bgh_issue_update: ['Update issue', '更新议题'],
+    bgh_push_files: ['Commit files', '提交文件'],
+    bgh_git_push: ['Push commit', '推送提交'],
+    bgh_workflow: ['Run GitHub Actions', '运行 GitHub Actions'],
+};
+const fields = {
+    state: '状态', draft: '草稿', action: '操作', title: '标题', body: '正文', comment: '评论',
+    labels: '添加标签', addLabels: '添加标签', removeLabels: '移除标签', assignees: '设置负责人', reviewers: '请求评审',
+    threadId: '评审对话', runId: '运行 ID', failedOnly: '仅失败任务', workflow: '工作流', ref: '引用', message: '提交说明',
+};
+function preview(value) {
+    const content = JSON.stringify(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+    return cap(redact(content), 900);
+}
+/** Keep the action, identity, target, branch and risky flags before any untrusted text. */
+export function approvalReason(tool, args, locale = 'en') {
+    const zh = locale === 'zh';
+    const verb = VERBS[tool]?.[zh ? 1 : 0] ?? tool;
+    const target = String(args.repo) + (args.number ? '#' + String(args.number) : '');
+    const parts = [verb + ' · ' + target];
+    const highImpact = tool === 'bgh_pr_merge' || tool === 'bgh_workflow' || tool === 'bgh_git_push'
+        || tool === 'bgh_push_files' || (tool === 'bgh_pr_review' && args.action === 'approve');
+    if (highImpact)
+        parts.unshift(zh ? '高风险操作' : 'High impact');
+    if (args.force === true)
+        parts.push('--force-with-lease ' + String(args.lease));
+    if (args.branch)
+        parts.push((args.remote ? String(args.remote) + '/' : '') + String(args.branch));
+    if (args.createBranch)
+        parts.push((zh ? '新建分支，基于 ' : 'new branch from ') + String(args.baseBranch));
+    if (args.sha || args.previousHead || args.headSha)
+        parts.push(String(args.sha ?? args.previousHead ?? args.headSha));
+    if (args.head)
+        parts.push(String(args.head) + ' → ' + String(args.base));
+    else if (args.base)
+        parts.push((zh ? '目标分支 ' : 'base ') + String(args.base));
+    if (tool === 'bgh_pr_merge')
+        parts.push(String(args.method ?? 'squash'));
+    if (Array.isArray(args.files)) {
+        const files = [...args.files];
+        const deletions = files.filter(file => file.delete === true).length;
+        parts.push(zh ? files.length + ' 个文件，删除 ' + deletions + ' 个' : files.length + ' files, ' + deletions + ' deleted');
+        // Put every deletion before upserts so it is visible even in a clipped card.
+        files.sort((a, b) => Number(b.delete === true) - Number(a.delete === true));
+        for (const file of files) {
+            parts.push((file.delete ? (zh ? '删除 ' : 'delete ') : (zh ? '写入 ' : 'write ')) + preview(file.path));
         }
-        default:
-            return `perform ${tool}`;
     }
+    for (const [key, label] of Object.entries(fields)) {
+        if (args[key] !== undefined)
+            parts.push((zh ? label : key) + ' ' + preview(args[key]));
+    }
+    if (Array.isArray(args.comments)) {
+        parts.push(String(args.comments.length) + (zh ? ' 条行内评论' : ' inline comments'));
+        for (const note of args.comments) {
+            parts.push(preview(note.path) + ':' + String(note.line) + ' ' + String(note.side ?? 'RIGHT') + ' ' + preview(note.body));
+        }
+    }
+    return cap(redact(parts.join(' · ')), 5_000);
 }
 /**
- * Register the approval gate.
- * @param ctx - plugin context.
- * @param config - plugin configuration.
- * @returns the effect disposer.
+ * DSH 0.3.0-rc.4 prepares and dispatches the very same execution and frozen JSON.
+ * The host only dispatches an ask after allowed-once. A denied/cancelled execution
+ * can be collected without an explicit callback or a pending-requests timer.
  */
-export function registerApprovalGate(ctx, config) {
-    return ctx.on('tools/pre-execute', async (exec, next) => {
-        const action = ACTION_BY_TOOL[exec.name];
-        if (action === undefined)
+const pending = new WeakMap();
+export function takePreparedWrite(runtime, exec, name, args) {
+    const request = pending.get(exec);
+    pending.delete(exec);
+    if (!request || request.runtime !== runtime || request.args !== args || request.name !== name || request.lifecycle.aborted)
+        return undefined;
+    return request;
+}
+export function registerApprovalGate(ctx, runtime, tools) {
+    const definitions = new Map(tools.map(tool => [tool.name, tool]));
+    const lifecycle = new AbortController();
+    const unsubscribe = ctx.on('tools/pre-execute', async (exec, next) => {
+        if (!definitions.has(exec.name) || !isMutatingCall(exec.name, exec.arguments))
             return next();
-        // Mixed tools (`gh_workflow`, `gh_api`) only prompt for their mutating actions.
-        if (!isMutatingCall(exec.name, exec.arguments))
-            return next();
-        if (!actionAllowed(config, action)) {
-            return { kind: 'deny', reason: `dsh-gh: action "${action}" is not in allowedActions` };
+        const denial = writeDenied(runtime.config, exec.name);
+        if (denial)
+            return { kind: 'deny', reason: denial };
+        const malformed = invalidArguments(definitions.get(exec.name).parameters, exec.arguments);
+        if (malformed)
+            return { kind: 'deny', reason: malformed };
+        if (!exec.agent)
+            return { kind: 'deny', reason: 'GitHub writes require an active session and approval.' };
+        // Respect every downstream refusal. A permissive policy cannot waive our ask.
+        const policy = await next();
+        if (policy.kind === 'cancel' || policy.kind === 'deny')
+            return policy;
+        try {
+            const call = withLifetime(runtime, exec);
+            const status = await runtime.store.status(call.signal, true);
+            if (!status.login)
+                return { kind: 'deny', reason: 'Connect GitHub before requesting a change.' };
+            const target = structuredClone(await prepareWrite(runtime, call, exec.name, exec.arguments));
+            if (call.signal.aborted || lifecycle.signal.aborted)
+                return { kind: 'cancel' };
+            const identity = '@' + status.login + ' · ' + runtime.config.host + ' · ';
+            const en = identity + approvalReason(exec.name, target);
+            const zh = identity + approvalReason(exec.name, target, 'zh');
+            pending.set(exec, { args: exec.arguments, target, name: exec.name, login: status.login, runtime, lifecycle: lifecycle.signal });
+            return { kind: 'ask', reason: en, displayReason: { en, zh } };
         }
-        return { kind: 'ask', reason: `dsh-gh: ${approvalReason(exec.name, exec.arguments)}` };
+        catch (error) {
+            if (exec.signal.aborted || runtime.lifetime?.aborted || lifecycle.signal.aborted)
+                return { kind: 'cancel' };
+            const detail = error instanceof InvalidWrite || error instanceof GhError ? error.message : 'Could not verify the write target.';
+            return { kind: 'deny', reason: 'GitHub · ' + cap(redact(detail), 500) };
+        }
     });
+    return () => {
+        lifecycle.abort();
+        unsubscribe();
+    };
 }
 //# sourceMappingURL=approval.js.map

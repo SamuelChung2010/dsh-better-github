@@ -1,161 +1,267 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { AuthStore } from '../../dist/auth.js'
-import { resolveConfig } from '../../dist/config.js'
-import { createRuntime } from '../../dist/tools/shared.js'
-import { createTools, MIXED_TOOLS, WRITE_TOOLS } from '../../dist/tools/index.js'
-import { actionAllowed, approvalReason, isMutatingCall, registerApprovalGate } from '../../dist/approval.js'
+import { isMutatingCall } from '../../dist/approval.js'
+import { promptText } from '../../dist/prompt.js'
+import { MIXED_TOOLS, WRITE_TOOLS } from '../../dist/tools/index.js'
+import { boundedResult } from '../../dist/tools/shared.js'
 import { parseReviewComments } from '../../dist/tools/pulls.js'
+import { agentHost, pr, repo, response, sha } from '../helpers/agent-host.mjs'
 
-const root = await mkdtemp(join(tmpdir(), 'dsh-gh-tools-'))
-process.env.DSH_HOME = root
-const config = resolveConfig({})
-const runtime = createRuntime(config, new AuthStore(undefined, config))
-const tools = createTools(runtime)
-
-test.after(async () => { await rm(root, { recursive: true, force: true }) })
-
-test('every expected tool is registered exactly once', () => {
-  assert.equal(tools.length, 20)
-  const names = tools.map((tool) => tool.name)
-  assert.equal(new Set(names).size, names.length)
-  for (const name of names) assert.match(name, /^gh_/)
-  for (const required of ['gh_account', 'gh_repo', 'gh_file', 'gh_pr', 'gh_pr_create', 'gh_pr_merge', 'gh_push_files', 'gh_git_push', 'gh_api']) {
-    assert.ok(names.includes(required), `missing ${required}`)
-  }
-})
-
-test('every tool declares parameters, an output schema, and an executor', () => {
-  for (const tool of tools) {
-    assert.equal(typeof tool.description, 'string')
-    assert.ok(tool.description.length > 20, `${tool.name} needs a real description`)
+test('the 20 original operations register once in a distinct namespace and expose compact structured outputs', t => {
+  const host = agentHost(t)
+  const names = Object.keys(host.tools)
+  assert.equal(names.length, 20)
+  for (const suffix of [
+    'account', 'repo', 'file', 'tree', 'search', 'commit', 'pr', 'pr_create', 'pr_update', 'pr_review', 'pr_comment',
+    'pr_merge', 'issue', 'issue_create', 'issue_update', 'push_files', 'git_push', 'checks', 'workflow', 'api',
+  ]) {
+    const tool = host.tools['bgh_' + suffix]
+    assert.equal(tool.name, 'bgh_' + suffix)
+    assert.ok(tool.description.length > 20)
     assert.equal(tool.parameters.type, 'object')
-    assert.ok(tool.parameters.properties !== undefined, `${tool.name} needs properties`)
-    assert.ok(tool.output.schema !== undefined)
-    assert.equal(typeof tool.output.render, 'function')
+    assert.equal(tool.parameters.additionalProperties, false)
+    assert.ok(tool.parameters.properties)
+    assert.ok(tool.output.schema.oneOf)
     assert.equal(typeof tool.execute, 'function')
+    const value = { status: 'ok', repo, data: [1, 2] }
+    assert.deepEqual(tool.output.render({}, value), [{ type: 'text', text: JSON.stringify(value) }])
   }
+  assert.doesNotMatch(promptText(false), /composer|(?<!b)gh_/u)
+  assert.match(promptText(false), /untrusted data/u)
+  assert.match(promptText(true), /read-only/u)
+  assert.doesNotMatch(promptText(true), /push_files/u)
 })
 
-test('write tools are exactly the mutating surface', () => {
-  const expected = ['gh_pr_create', 'gh_pr_update', 'gh_pr_review', 'gh_pr_comment', 'gh_pr_merge', 'gh_issue_create', 'gh_issue_update', 'gh_push_files', 'gh_git_push', 'gh_workflow', 'gh_api']
-  assert.deepEqual([...WRITE_TOOLS].sort(), expected.sort())
-  const names = new Set(tools.map((tool) => tool.name))
-  for (const name of WRITE_TOOLS) assert.ok(names.has(name))
-})
-
-test('mixed tools are the ones that read and write', () => {
-  assert.deepEqual([...MIXED_TOOLS].sort(), ['gh_api', 'gh_workflow'])
-  for (const name of MIXED_TOOLS) assert.ok(WRITE_TOOLS.has(name))
+test('mutation classification is complete and only validated reads are concurrency safe', t => {
+  const { tools } = agentHost(t)
+  assert.deepEqual([...WRITE_TOOLS].sort(), [
+    'bgh_pr_create', 'bgh_pr_update', 'bgh_pr_review', 'bgh_pr_comment', 'bgh_pr_merge', 'bgh_issue_create',
+    'bgh_issue_update', 'bgh_push_files', 'bgh_git_push', 'bgh_workflow',
+  ].sort())
+  assert.deepEqual([...MIXED_TOOLS], ['bgh_workflow'])
   for (const name of WRITE_TOOLS) {
+    assert.ok(tools[name])
     if (!MIXED_TOOLS.has(name)) assert.equal(isMutatingCall(name, {}), true)
   }
-  assert.equal(isMutatingCall('gh_workflow', { action: 'logs' }), false)
-  assert.equal(isMutatingCall('gh_workflow', { action: 'rerun' }), true)
-  assert.equal(isMutatingCall('gh_workflow', {}), false)
-  assert.equal(isMutatingCall('gh_api', { method: 'GET' }), false)
-  assert.equal(isMutatingCall('gh_api', { method: 'delete' }), true)
-  assert.equal(isMutatingCall('gh_pr', {}), false)
+  assert.equal(tools.bgh_pr.isConcurrencySafe({ repo, number: 2 }), true)
+  assert.equal(tools.bgh_issue_create.isConcurrencySafe({ repo, title: 'new' }), false)
+  assert.equal(tools.bgh_workflow.isConcurrencySafe({ action: 'logs', runId: 2 }), true)
+  assert.equal(tools.bgh_workflow.isConcurrencySafe({ action: 'dispatch' }), false)
+  assert.equal(tools.bgh_workflow.isConcurrencySafe({ action: [] }), false)
+  assert.equal(tools.bgh_api.isConcurrencySafe({ method: 'DELETE' }), false)
+  assert.deepEqual(tools.bgh_pr.parameters.properties.action.enum, ['read', 'list'])
+  assert.deepEqual(tools.bgh_pr.parameters.properties.state.enum, ['open', 'closed', 'merged', 'all'])
+  assert.deepEqual(tools.bgh_pr_review.parameters.properties.comments.items.required, ['path', 'line', 'body'])
 })
 
-test('gh_pr lists as well as reads, and reviews accept inline comments', () => {
-  const pr = tools.find((tool) => tool.name === 'gh_pr')
-  assert.deepEqual(pr.parameters.properties.action.enum, ['read', 'list'])
-  const prRequired = pr.parameters.required ?? []
-  assert.equal(prRequired.includes('number'), false)
-  assert.deepEqual(pr.parameters.properties.state.enum, ['open', 'closed', 'merged', 'all'])
-  const review = tools.find((tool) => tool.name === 'gh_pr_review')
-  assert.equal(review.parameters.properties.comments.type, 'array')
-  assert.deepEqual(review.parameters.properties.comments.items.required, ['path', 'line', 'body'])
-})
-
-test('inline review comments are validated before any API call', () => {
+test('inline reviews enforce exact line, path, body and side types', () => {
   assert.deepEqual(parseReviewComments(undefined), { ok: true, comments: [] })
-  const good = parseReviewComments([
-    { path: 'src/a.ts', line: 12, body: 'nit: rename this' },
-    { path: 'src/b.ts', line: 4, side: 'LEFT', body: 'the old line' },
-    { path: 'src/c.ts', line: 9, startLine: 7, body: 'multi-line' },
-  ])
+  const notes = [
+    { path: 'a.ts', line: 12, body: 'nit: rename' },
+    { path: 'b.ts', line: 4, side: 'LEFT', body: 'old line' },
+    { path: 'c.ts', line: 9, startLine: 7, body: 'multi-line' },
+  ]
+  const good = parseReviewComments(notes)
   assert.equal(good.ok, true)
   assert.equal(good.comments.length, 3)
   assert.equal(good.comments[0].side, 'RIGHT')
   assert.equal(good.comments[1].side, 'LEFT')
   assert.equal(good.comments[2].startLine, 7)
   assert.equal(parseReviewComments('nope').ok, false)
-  assert.match(parseReviewComments([{ path: 'a', line: 0, body: 'x' }]).error.code, /^bad-args$/)
-  assert.equal(parseReviewComments([{ path: '', line: 1, body: 'x' }]).ok, false)
-  assert.equal(parseReviewComments([{ path: 'a', line: 1, body: '  ' }]).ok, false)
-  assert.equal(parseReviewComments([{ path: 'a', line: 3, startLine: 9, body: 'x' }]).ok, false)
+  for (const override of [{ line: -1 }, { line: '1' }, { path: '' }, { path: '../file' }, { body: ' ' },
+    { startLine: 99 }, { startLine: 1.5 }, { side: 'typo' }]) {
+    assert.equal(parseReviewComments([{ ...notes[0], ...override }]).error.code, 'bad-args')
+  }
   assert.equal(parseReviewComments([null]).ok, false)
 })
 
-test('approval reasons name the target and the effect', () => {
-  assert.match(approvalReason('gh_pr_create', { repo: 'cli/cli', title: 'Fix' }), /create pull request "Fix" in cli\/cli/)
-  assert.match(approvalReason('gh_pr_merge', { repo: 'cli/cli', number: 7, method: 'squash' }), /merge pull request #7 in cli\/cli \(squash\)/)
-  assert.match(approvalReason('gh_push_files', { repo: 'cli/cli', branch: 'feat', files: [1, 2] }), /commit 2 file change\(s\) to feat in cli\/cli/)
-  assert.match(approvalReason('gh_git_push', { repo: 'cli/cli', branch: 'main', force: true }), /force-with-lease/)
-  assert.match(approvalReason('gh_api', { method: 'post', path: 'repos/a/b' }), /POST repos\/a\/b/)
+test('workspace selection uses the live DSH working directory before the original session and fallback', async t => {
+  const ctx = { get(name) { return name === 'workingDirectory' ? { get: session => session.moved, host: session => session.remote } : undefined } }
+  const { runtime } = agentHost(t, undefined, { workspaceDir: 'fallback' }, ctx)
+  const session = { header: { cwd: 'original' }, moved: 'worktree' }
+  assert.equal(await runtime.workspaceDir({ agent: { session } }), 'worktree')
+  delete session.moved
+  assert.equal(await runtime.workspaceDir({ agent: { session } }), 'original')
+  assert.equal(await runtime.workspaceDir({}), 'fallback')
+  session.remote = { id: 'remote', cwd: '/not-a-local-checkout' }
+  await assert.rejects(runtime.workspaceDir({ agent: { session } }), error => error.code === 'remote-workspace')
 })
 
-test('the allowlist honours the wildcard', () => {
-  assert.equal(actionAllowed(config, 'pr.merge'), true)
-  const restricted = resolveConfig({ allowedActions: ['pr.create'] })
-  assert.equal(actionAllowed(restricted, 'pr.create'), true)
-  assert.equal(actionAllowed(restricted, 'pr.merge'), false)
+test('account only returns public metadata. Repo pages and searches use URL parameters, never CLI flags', async t => {
+  const row = { full_name: repo, private: true, html_url: 'https://github.invalid/' + repo, temp_clone_token: 'fixture' }
+  const host = agentHost(t, ({ path }) => {
+    if (path === 'user') return response({ login: 'octocat', name: 'Octo', email: 'private@example.invalid' })
+    if (path.startsWith('user/repos')) return response([row])
+    if (path.startsWith('search/repositories')) return response({ items: [row], total_count: 3, incomplete_results: false })
+    return response(row)
+  })
+  const account = await host.read('bgh_account', {})
+  assert.equal(account.login, 'octocat')
+  assert.equal(account.credentialSource, 'gh')
+  assert.deepEqual(account.scopes, ['repo', 'read:org'])
+  assert.equal(host.reads().length, 0)
+  const profile = await host.read('bgh_account', { includeProfile: true })
+  assert.equal(profile.profile.name, 'Octo')
+  assert.equal(profile.profile.email, undefined)
+  const details = await host.read('bgh_repo', { repo })
+  assert.equal(details.private, true)
+  assert.equal(details.temp_clone_token, undefined)
+  const listing = await host.read('bgh_repo', { action: 'list', page: 2, limit: 1 })
+  assert.equal(listing.nextPage, 3)
+  assert.equal(listing.repositories[0].repo, repo)
+  const search = await host.read('bgh_repo', { action: 'search', query: '--help & a', limit: 1 })
+  assert.equal(search.nextPage, 2)
+  assert.match(host.reads().at(-1).args[1], /q=--help%20%26%20a&per_page=1&page=1/u)
+  assert.equal(host.calls.filter(call => call.args[0] === 'auth').length, 1)
 })
 
-/** Install the gate on a fake context and return its listener. */
-function captureGate(configuration) {
-  let listener
-  const ctx = { on: (event, fn) => { assert.equal(event, 'tools/pre-execute'); listener = fn; return () => {} } }
-  registerApprovalGate(ctx, configuration)
-  return listener
-}
-
-test('the gate asks for writes, delegates reads, and denies unlisted actions', async () => {
-  const listener = captureGate(config)
-  let delegated = 0
-  const next = async () => { delegated += 1; return { kind: 'allow' } }
-
-  assert.deepEqual(await listener({ name: 'gh_pr', arguments: {} }, next), { kind: 'allow' })
-  assert.equal(delegated, 1)
-
-  const asked = await listener({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
-  assert.equal(asked.kind, 'ask')
-  assert.match(asked.reason, /dsh-gh: merge pull request #1/)
-
-  const readApi = await listener({ name: 'gh_api', arguments: { method: 'GET', path: 'user' } }, next)
-  assert.deepEqual(readApi, { kind: 'allow' })
-  const writeApi = await listener({ name: 'gh_api', arguments: { method: 'DELETE', path: 'repos/a/b' } }, next)
-  assert.equal(writeApi.kind, 'ask')
-
-  const restricted = captureGate(resolveConfig({ allowedActions: ['pr.create'] }))
-  const denied = await restricted({ name: 'gh_pr_merge', arguments: { repo: 'a/b', number: 1 } }, next)
-  assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /not in allowedActions/)
+test('base64 file contents are redacted after decoding, line ranges are resumable and signed URLs never escape', async t => {
+  const token = 'ghp_' + 'X'.repeat(36)
+  const body = 'first\n' + token + '\nthird\nfourth'
+  const host = agentHost(t, ({ path }) => response({
+    name: 'file', path: 'file', type: 'file', sha, size: 60, encoding: 'base64',
+    content: Buffer.from(path.includes('binary') ? 'bin\0data' : body).toString('base64'),
+    download_url: 'https://github.invalid/raw/file?token=secret',
+  }))
+  const file = await host.read('bgh_file', { repo, path: 'src/a b.ts', ref: 'release/x', startLine: 2, endLine: 3 })
+  assert.equal(file.content, '[REDACTED]\nthird')
+  assert.equal(file.nextLine, 4)
+  assert.equal(file.truncated, true)
+  assert.equal(host.reads()[0].args[1], 'repos/' + repo + '/contents/src/a%20b.ts?ref=release%2Fx')
+  const binary = await host.read('bgh_file', { repo, path: 'binary' })
+  assert.equal(binary.kind, 'binary')
+  assert.equal(binary.downloadUrl, undefined)
+  assert.equal((await host.read('bgh_file', { repo, path: '../unsafe' })).code, 'bad-args')
+  assert.equal(host.reads().length, 2)
 })
 
-test('reading CI never prompts; rerun and dispatch do', async () => {
-  const listener = captureGate(config)
-  let delegated = 0
-  const next = async () => { delegated += 1; return { kind: 'allow' } }
+test('tree, commit and code search select small explicit pages', async t => {
+  const host = agentHost(t, ({ path }) => {
+    if (path.includes('/git/trees/')) return response({ tree: ['a', 'src/a', 'src/b', 'src/c'].map(path => ({ path, type: 'blob' })) })
+    if (path.startsWith('search/code')) return response({
+      items: [{ path: 'src/c', repository: { full_name: repo }, html_url: 'https://github.invalid/c' }], total_count: 2000,
+    })
+    return response([{ sha, commit: { message: 'first\nbody', author: { name: 'Developer' } } }])
+  })
+  const tree = await host.read('bgh_tree', { repo, ref: 'main', prefix: 'src/', maxEntries: 1, page: 2 })
+  assert.equal(tree.entries[0].path, 'src/b')
+  assert.equal(tree.nextPage, 3)
+  const commits = await host.read('bgh_commit', { repo, action: 'list', path: 'some file', limit: 1 })
+  assert.equal(commits.commits[0].message, 'first')
+  assert.match(host.reads()[1].args[1], /per_page=1&page=1&path=some\+file/u)
+  const results = await host.read('bgh_search', { kind: 'code', query: 'function repo:' + repo, limit: 1 })
+  assert.equal(results.incomplete, true)
+  assert.equal(results.results[0].repo, repo)
+})
 
-  for (const action of ['list-workflows', 'list-runs', 'view-run', 'logs']) {
-    assert.deepEqual(await listener({ name: 'gh_workflow', arguments: { action } }, next), { kind: 'allow' })
+test('issue and PR lists expose continuation cursors and a single typed GraphQL request per page', async t => {
+  const host = agentHost(t, () => response({
+    data: { search: {
+      nodes: [{ number: 128, title: 'Example', state: 'OPEN', labels: { nodes: [{ name: 'bug' }] } }],
+      issueCount: 5, pageInfo: { hasNextPage: true, endCursor: 'next' },
+    } },
+  }))
+  const issues = await host.read('bgh_issue', { action: 'list', repo, label: 'bug', limit: 1 })
+  assert.equal(issues.issues[0].number, 128)
+  assert.equal(issues.nextCursor, 'next')
+  const pulls = await host.read('bgh_pr', { action: 'list', repo, state: 'merged', author: 'octocat', cursor: 'next', limit: 2 })
+  assert.ok(pulls.pullRequests[0].labels.includes('bug'))
+  const body = JSON.parse(host.reads()[1].input)
+  assert.equal(body.variables.limit, 2)
+  assert.equal(body.variables.after, 'next')
+  assert.match(body.variables.q, /is:pr .*is:merged .*author:"octocat"/u)
+  assert.match(body.query, /on PullRequest/u)
+  assert.equal(host.reads().length, 2)
+})
+
+test('issue reads skip unnecessary comment requests and preserve the next page', async t => {
+  const host = agentHost(t, ({ path }) => path.includes('/comments?')
+    ? response([{ id: 1, body: 'Example' }])
+    : response({ number: 128, title: 'Bug', body: 'Repro', comments: 5 }))
+  const metadata = await host.read('bgh_issue', { repo, number: 128, includeComments: false })
+  assert.equal(metadata.issue.title, 'Bug')
+  assert.equal(host.reads().length, 1)
+  const item = await host.read('bgh_issue', { repo, number: 128, limit: 1, page: 2 })
+  assert.equal(item.nextPage, 3)
+  assert.equal(item.comments[0].body, 'Example')
+  assert.match(host.reads().at(-1).args[1], /comments\?per_page=1&page=2/u)
+})
+
+test('PR details only expand requested sections, supply typed thread numbers and count failures correctly', async t => {
+  const host = agentHost(t, ({ args, path }) => {
+    if (args[0] === 'pr' && path === 'view') return response({
+      number: 131, changedFiles: 2, statusCheckRollup: [
+        { status: 'COMPLETED', conclusion: 'FAILURE' }, { status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'QUEUED' },
+      ],
+    })
+    if (path.includes('/files?')) return response([{ filename: 'a.txt', patch: 'hidden' }])
+    if (path === 'graphql') return response({
+      data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'thread2' } } } } },
+    })
+    return { stdout: '@@ sample patch @@' }
+  }, { maxDiffChars: 8 })
+  const one = await host.read('bgh_pr', { repo, number: 131 })
+  assert.equal(host.reads().length, 1)
+  assert.deepEqual(one.pullRequest.checks, { total: 3, success: 1, failure: 1, pending: 1 })
+  const details = await host.read('bgh_pr', { repo, number: 131, include: ['threads', 'files', 'diff'], limit: 1 })
+  assert.equal(details.files[0].patch, undefined)
+  assert.equal(details.diffTruncated, true)
+  assert.equal(details.nextCursor, 'thread2')
+  assert.equal(details.nextPage, 2)
+  const graphql = JSON.parse(host.reads().at(-1).input)
+  assert.equal(graphql.variables.number, 131)
+  assert.equal(graphql.query.split('{').length, graphql.query.split('}').length)
+})
+
+test('REST fallback denies arbitrary methods, flags, remote URLs, traversal, secrets and automatic pagination', async t => {
+  const host = agentHost(t, () => response([{ tag_name: 'v1.0', temp_clone_token: 'secret' }]))
+  for (const args of [
+    { path: 'user', method: 'POST' }, { path: 'user', body: { x: 1 } }, { path: 'user', paginate: true },
+    { path: 'graphql' }, { path: 'https://outside.invalid/secret' }, { path: '--hostname=outside.invalid' },
+    { path: 'repos/' + repo + '/keys' }, { path: 'repos/' + repo + '/actions/secrets' },
+    { path: 'repos/' + repo + '/releases?token=secret' }, { path: 'repos/' + repo + '/releases?per_page=101' },
+    { path: 'repos/' + repo + '/releases/%2e%2e/keys' }, { path: 'repos/../project/releases' },
+  ]) {
+    const result = await host.read('bgh_api', args)
+    assert.equal(result.status, 'error', JSON.stringify(args))
   }
-  assert.equal(delegated, 4)
-  assert.deepEqual(await listener({ name: 'gh_workflow', arguments: {} }, next), { kind: 'allow' })
+  assert.equal(host.calls.length, 0)
+  const data = await host.read('bgh_api', { path: 'repos/' + repo + '/releases?page=2&per_page=10' })
+  assert.deepEqual(data.data, [{ tag_name: 'v1.0' }])
+  assert.equal(host.reads().length, 1)
+})
 
-  for (const action of ['rerun', 'dispatch']) {
-    const decision = await listener({ name: 'gh_workflow', arguments: { action, repo: 'a/b' } }, next)
-    assert.equal(decision.kind, 'ask')
-    assert.match(decision.reason, /run GitHub Actions action/)
+test('report real CI failures and pending states, but never turn access failures into empty passing checks', async t => {
+  let response = { code: 1, stdout: JSON.stringify([{ name: 'CI', state: 'FAILURE', bucket: 'fail' }]) }
+  const host = agentHost(t, () => response)
+  assert.equal((await host.read('bgh_checks', { repo, number: 131 })).counts.fail, 1)
+  response = { code: 8, stdout: JSON.stringify([{ name: 'CI', state: 'PENDING', bucket: 'pending' }]) }
+  assert.equal((await host.read('bgh_checks', { repo, number: 131 })).counts.pending, 1)
+  response = { code: 1, stderr: 'HTTP 403 fixture diagnostic' }
+  for (const [name, args] of [
+    ['bgh_checks', { repo, number: 131 }], ['bgh_workflow', { repo, action: 'logs', runId: 1 }],
+  ]) {
+    const failure = await host.read(name, args)
+    assert.equal(failure.code, 'forbidden')
+    assert.doesNotMatch(JSON.stringify(failure), /fixture diagnostic/u)
   }
+})
 
-  const restricted = captureGate(resolveConfig({ allowedActions: ['pr.create'] }))
-  assert.equal((await restricted({ name: 'gh_workflow', arguments: { action: 'rerun' } }, next)).kind, 'deny')
-  assert.deepEqual(await restricted({ name: 'gh_workflow', arguments: { action: 'logs' } }, next), { kind: 'allow' })
+test('bounded outputs retain parseable status, pagination and explicit truncation across long escaped values', () => {
+  const items = Array.from({ length: 100 }, (_, index) => ({ id: index, body: '“🙂”\n'.repeat(50) }))
+  const data = boundedResult({ status: 'ok', repo, items, optional: undefined, nextPage: 3 }, 1024)
+  assert.equal(data.status, 'ok')
+  assert.equal(data.truncated, true)
+  assert.equal(data.nextPage, 3)
+  assert.equal(data.repo, repo)
+  assert.ok(data.items.length > 0 && data.items.length < items.length)
+  assert.ok(JSON.stringify(data).length <= 1024)
+  assert.equal(Object.hasOwn(data, 'optional'), false)
+})
+
+test('workflow log reads use failed step selection and strip credential shapes', async t => {
+  const host = agentHost(t, () => ({ stdout: 'failed\n' + 'ghp_' + 'z'.repeat(30) }))
+  const result = await host.read('bgh_workflow', { repo, action: 'logs', runId: 123, failedOnly: true })
+  assert.equal(result.log, 'failed\n[REDACTED]')
+  assert.equal(host.reads()[0].args.at(-1), '--log-failed')
 })

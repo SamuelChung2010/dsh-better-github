@@ -1,113 +1,156 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { AuthStore, authFilePath } from '../../dist/auth.js'
+import { AuthStore } from '../../dist/auth.js'
 import { resolveConfig } from '../../dist/config.js'
+import { isolateGhEnv, mockGh, signedIn } from '../helpers/mock-gh.mjs'
 
-async function withHome(fn) {
-  const home = await mkdtemp(join(tmpdir(), 'dsh-gh-store-'))
-  const previous = process.env.DSH_HOME
+test.beforeEach(isolateGhEnv)
+
+async function isolatedHome(t) {
+  const home = await mkdtemp(join(tmpdir(), 'better-github-test-'))
+  t.after(() => rm(home, { force: true, recursive: true }))
   process.env.DSH_HOME = home
-  try {
-    await fn(home)
-  } finally {
-    if (previous === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previous
+  process.env.GH_CONFIG_DIR = join(home, 'gh')
+  return home
+}
+
+test('no plugin credential files, exports or host grants on any platform including Windows', async t => {
+  const home = await isolatedHome(t)
+  let credentialReads = 0
+  const store = new AuthStore({ get() { credentialReads++ } }, resolveConfig())
+  const calls = mockGh(t, () => signedIn())
+  assert.deepEqual(await store.resolve(), {
+    record: { host: 'github.com', login: 'octocat', scopes: ['repo', 'read:org'] },
+    source: 'gh',
+  })
+  store.invalidate()
+  await store.status()
+  store.dispose()
+  assert.equal(credentialReads, 0)
+  assert.deepEqual(await readdir(home, { recursive: true }), [])
+  assert.equal(calls.length, 2)
+  for (const call of calls) {
+    assert.deepEqual(call.args, ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts', '--no-refresh'])
+    assert.equal(call.options.env.GH_CONFIG_DIR, join(home, 'gh'))
+    assert.equal(call.input, '')
   }
-}
-
-const record = {
-  version: 1,
-  host: 'github.com',
-  login: 'octocat',
-  token: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
-  tokenType: 'pat',
-  scopes: ['repo'],
-  obtainedAt: '2026-01-01T00:00:00.000Z',
-}
-
-test('file store round-trips a record with owner-only permissions', async () => {
-  await withHome(async () => {
-    const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
-    assert.equal(await store.load(), null)
-    await store.save(record)
-    const loaded = await store.load()
-    assert.equal(loaded.login, 'octocat')
-    assert.equal(loaded.token, record.token)
-    assert.deepEqual(loaded.scopes, ['repo'])
-    const mode = (await stat(authFilePath())).mode & 0o777
-    assert.equal(mode, 0o600)
-    await store.clear()
-    assert.equal(await store.load(), null)
-  })
 })
 
-test('the credentials seam takes precedence over the file', async () => {
-  await withHome(async () => {
-    const records = new Map()
-    const credentials = {
-      async readRecord(key) { return records.get(key) },
-      async modifyRecord(key, mutate) { records.set(key, await mutate(records.get(key))) },
-      async deleteRecord(key) { records.delete(key) },
-    }
-    const store = new AuthStore({ get: (name) => (name === 'credentials' ? credentials : undefined) }, resolveConfig({ authSources: ['stored'] }))
-    await store.save({ ...record, login: 'seam-user' })
-    assert.equal(records.size, 1)
-    assert.equal(records.get('dsh-gh/auth').kind, 'grant')
-    assert.equal((await store.load()).login, 'seam-user')
-    await store.clear()
-    assert.equal(records.size, 0)
-  })
+test('legacy plugin credentials are neither reused, overwritten, migrated nor deleted', async t => {
+  const home = await isolatedHome(t)
+  const old = JSON.stringify({ login: 'legacy', token: 'fixture-private', host: 'github.com', version: 1 })
+  const paths = ['.dsh-github', '.dsh-gh'].map(name => join(home, name))
+  for (const path of paths) {
+    await mkdir(path)
+    await writeFile(join(path, 'auth.json'), old)
+  }
+  const calls = mockGh(t, () => ({ stdout: '{"hosts":{}}' }))
+  const store = new AuthStore(undefined, resolveConfig())
+  assert.equal(await store.resolve(), null)
+  assert.equal(calls.length, 1)
+  store.dispose()
+  for (const path of paths) assert.equal(await readFile(join(path, 'auth.json'), 'utf8'), old)
 })
 
-test('a malformed file is ignored instead of throwing', async () => {
-  await withHome(async (home) => {
-    const { mkdir, writeFile } = await import('node:fs/promises')
-    await mkdir(join(home, '.dsh-gh'), { recursive: true })
-    await writeFile(authFilePath(), '{"token": ""}', 'utf8')
-    const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
-    assert.equal(await store.load(), null)
-  })
+test('prefer active login, return no keychain paths, refresh tokens or unknown fields', async t => {
+  mockGh(t, () => ({ stdout: JSON.stringify({ hosts: {
+    'github.com': [
+      { active: false, state: 'success', login: 'alice' },
+      { active: true, state: 'success', login: 'bob', scopes: 'repo, read:org, invalid;entry', tokenSource: '/private/hosts.yml', token: 'private', refreshToken: 'private' },
+      { active: false, state: 'error', login: 'expired' },
+    ],
+    'other.example': [{ active: true, state: 'success', login: 'outside' }],
+  } }) }))
+  const store = new AuthStore(undefined, resolveConfig())
+  assert.deepEqual(await store.status(), { login: 'bob', source: 'gh', accounts: ['alice', 'bob'], scopes: ['repo', 'read:org'] })
 })
 
-test('the file record never contains a refresh token unless one was set', async () => {
-  await withHome(async () => {
-    const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
-    await store.save(record)
-    const raw = await readFile(authFilePath(), 'utf8')
-    assert.equal(raw.includes('refreshToken'), false)
-  })
+test('an environment login takes precedence only on its exact host', async t => {
+  const host = 'github.example.org'
+  const calls = mockGh(t, () => ({ stdout: JSON.stringify({ hosts: {
+    [host]: [
+      { host, active: true, state: 'success', login: 'deploy[bot]', tokenSource: 'GH_ENTERPRISE_TOKEN' },
+      { host, active: false, state: 'success', login: 'deploy[bot]' },
+      { host: 'other.org', active: true, state: 'success', login: 'other' },
+    ],
+  } }) }))
+  const store = new AuthStore(undefined, resolveConfig({ host }))
+  assert.deepEqual(await store.status(), { login: 'deploy[bot]', source: 'env', accounts: ['deploy[bot]'], scopes: [] })
+  assert.equal(calls[0].options.env.GH_HOST, host)
+  assert.ok(calls[0].args.includes(host))
+  assert.equal(await new AuthStore(undefined, resolveConfig()).resolve(), null)
 })
 
-test('a login stored under the pre-rename seam key is read and migrated', async () => {
-  await withHome(async () => {
-    const records = new Map([['dsh-github/auth', { kind: 'grant', payload: record }]])
-    const credentials = {
-      async readRecord(key) { return records.get(key) },
-      async modifyRecord(key, mutate) { records.set(key, await mutate(records.get(key))) },
-      async deleteRecord(key) { records.delete(key) },
-    }
-    const store = new AuthStore({ get: (name) => (name === 'credentials' ? credentials : undefined) }, resolveConfig({ authSources: ['stored'] }))
-    assert.equal((await store.load()).login, 'octocat')
-    await store.save({ ...record, login: 'renamed' })
-    assert.equal(records.has('dsh-github/auth'), false)
-    assert.equal(records.get('dsh-gh/auth').payload.login, 'renamed')
-  })
+test('cache is short-lived, isolated from callers, refreshable and invalidated after a failed refresh', async t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  const responses = [signedIn('one'), signedIn('two'), signedIn('three'), { code: 1, stderr: 'network unavailable' }, signedIn('four')]
+  const calls = mockGh(t, () => responses.shift())
+  const store = new AuthStore(undefined, resolveConfig())
+  const first = await store.status()
+  first.login = 'tampered'
+  first.accounts.pop()
+  first.scopes.push('write:org')
+  assert.deepEqual(await store.status(), { login: 'one', accounts: ['one'], scopes: ['repo', 'read:org'], source: 'gh' })
+  assert.equal(calls.length, 1)
+  now += 15_001
+  assert.equal((await store.status()).login, 'two')
+  assert.equal((await store.status(undefined, true)).login, 'three')
+  await assert.rejects(store.status(undefined, true), { code: 'network' })
+  assert.equal((await store.status()).login, 'four')
+  assert.equal(calls.length, 5)
 })
 
-test('a login stored in the pre-rename file is read and migrated', async () => {
-  await withHome(async (home) => {
-    const legacyDir = join(home, '.dsh-github')
-    const legacyPath = join(legacyDir, 'auth.json')
-    const { mkdir, writeFile } = await import('node:fs/promises')
-    await mkdir(legacyDir, { recursive: true })
-    await writeFile(legacyPath, `${JSON.stringify(record)}\n`, 'utf8')
-    const store = new AuthStore(undefined, resolveConfig({ authSources: ['stored'] }))
-    assert.equal((await store.load()).login, 'octocat')
-    await store.save({ ...record, login: 'renamed' })
-    assert.equal(JSON.parse(await readFile(authFilePath(), 'utf8')).login, 'renamed')
-    await assert.rejects(stat(legacyPath), { code: 'ENOENT' })
+test('concurrent callers share one gh process and cancel independently', async t => {
+  const wait = Promise.withResolvers()
+  const calls = mockGh(t, () => wait.promise)
+  const store = new AuthStore(undefined, resolveConfig())
+  const controller = new AbortController()
+  const first = store.status(controller.signal)
+  const remaining = Promise.all(Array.from({ length: 15 }, () => store.resolve()))
+  controller.abort()
+  await assert.rejects(first, { code: 'cancelled' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].killed, false)
+  wait.resolve(signedIn())
+  assert.ok((await remaining).every(entry => entry.record.login === 'octocat'))
+})
+
+test('a write confirmation never reuses a probe started before approval', async t => {
+  const background = Promise.withResolvers()
+  let first = true
+  const calls = mockGh(t, () => {
+    if (!first) return signedIn('new-account')
+    first = false
+    return background.promise
   })
+  const store = new AuthStore(undefined, resolveConfig())
+  const old = store.status()
+  const check = store.status(undefined, true)
+  background.resolve(signedIn('previous-account'))
+  assert.equal((await old).login, 'previous-account')
+  assert.equal((await check).login, 'new-account')
+  assert.equal(calls.length, 2)
+})
+
+test('abort, invalidate and dispose stop orphaned probes and prevent stale cache writes', async t => {
+  const calls = mockGh(t, () => new Promise(() => {}))
+  const store = new AuthStore(undefined, resolveConfig())
+  const controller = new AbortController()
+  const first = store.status(controller.signal)
+  controller.abort()
+  await assert.rejects(first, { code: 'cancelled' })
+  await assert.rejects(store.status(controller.signal), { code: 'cancelled' })
+  const stale = store.status()
+  store.invalidate()
+  await assert.rejects(stale, { code: 'cancelled' })
+  const last = store.status()
+  store.dispose()
+  await assert.rejects(last, { code: 'cancelled' })
+  await assert.rejects(store.resolve(), { code: 'cancelled' })
+  assert.equal(calls.length, 3)
+  assert.ok(calls.every(call => call.killed))
 })

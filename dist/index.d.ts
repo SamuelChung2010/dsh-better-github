@@ -1,36 +1,27 @@
-/**
- * `dsh-gh` — GitHub for DeepSeek Harness.
- *
- * The host half owns the credential, the `gh` execution layer, the tool
- * surface, the write-approval gate, the login routes, and the model guidance.
- * The browser half (`lib/client.js`) renders the login button, overlay, and
- * settings card and talks to the routes registered here.
- * @module dsh-gh
- */
+/** Cordis host half. All host services are acquired through the calling scope. */
 import { type PluginConfig } from './config.js';
-/** Cordis plugin name; also the profile row id. */
-export declare const name = "dsh-gh";
-/** The tool registry is the only hard requirement. */
+import { registerApprovalGate } from './approval.js';
+import { type Connection } from './routes.js';
+import { registerPrompt } from './prompt.js';
+export declare const name = "dsh-better-github";
 export declare const inject: string[];
-/** Structural view of the services this plugin optionally consumes. */
-interface HostContext {
+interface Registry {
+    get(id: string): {
+        path: string;
+    } | undefined;
+}
+interface WebContext {
+    connection: Connection;
+    get(key: 'workspaceRegistry'): Registry | undefined;
+    effect(fn: () => () => void, label: string): unknown;
+}
+type HostContext = Parameters<typeof registerApprovalGate>[0] & Parameters<typeof registerPrompt>[0] & {
     tools: {
         register(tool: unknown): void;
     };
     get?: (name: string) => unknown;
-    logger?: {
-        info?: (message: string) => void;
-        warn?: (message: string) => void;
-    };
-    inject: (deps: string[], fn: (ctx: any) => void) => () => void;
-    effect: (fn: () => (() => void) | void, label: string) => void;
-    on: (event: string, listener: (...args: any[]) => unknown) => () => void;
-    webServer?: any;
-}
-/**
- * Activate the plugin.
- * @param ctx - plugin context.
- * @param config - raw plugin configuration from the profile.
- */
+    inject(deps: ['connection'], fn: (web: WebContext) => void): unknown;
+    effect(fn: () => () => void, label: string): unknown;
+};
 export declare function apply(ctx: HostContext, config?: PluginConfig): void;
 export {};

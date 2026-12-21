@@ -1,10 +1,21 @@
-/**
- * Pull-request and issue tools.
- * @module dsh-gh/tools/pulls
- */
-import { ghApi, ghGraphql, ghJson, runGh } from '../gh.js';
-import { readWorkspace } from '../git.js';
-import { OUTPUT, cap, err, optionalBool, optionalInt, optionalString, requiredString, resolveRepo, requireAuth, } from './shared.js';
+/** Issue and pull-request tools. Inputs to writes already include their approved targets. */
+import { ghApi, ghFailure, ghGraphql, ghJson, runGh, webBase } from '../gh.js';
+import { OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters, repoField, resolveRepo, requireAuth, } from './shared.js';
+const textField = { type: 'string' };
+const numberField = { type: 'integer' };
+const listField = { type: 'array', items: textField };
+const stateField = { type: 'string', enum: ['open', 'closed'] };
+const expectedHead = { type: 'string', description: 'Optional reviewed head SHA. A changed commit prevents submission.' };
+const expectedEdit = { type: 'string', description: 'Optional updatedAt from the item you read. Prevents stale edits.' };
+const listFilters = {
+    action: { type: 'string', enum: ['read', 'list'] },
+    author: textField, assignee: textField, label: textField, cursor: textField,
+    sort: { type: 'string', enum: ['updated-desc', 'updated-asc', 'created-desc', 'created-asc', 'comments-desc'] },
+    ...pageFields,
+};
+function options(runtime, signal) {
+    return { host: runtime.config.host, timeoutMs: runtime.config.commandTimeoutMs, signal };
+}
 const PR_FIELDS = [
     'number', 'title', 'state', 'isDraft', 'author', 'baseRefName', 'headRefName', 'headRefOid',
     'mergeable', 'mergeStateStatus', 'reviewDecision', 'additions', 'deletions', 'changedFiles',
@@ -16,10 +27,10 @@ function snapshot(pr) {
     const rollup = pr.statusCheckRollup ?? [];
     const counts = { total: rollup.length, success: 0, failure: 0, pending: 0 };
     for (const check of rollup) {
-        const state = (check.conclusion ?? check.state ?? check.status ?? '').toUpperCase();
-        if (state === 'SUCCESS' || state === 'PASS' || state === 'COMPLETED')
+        const state = (check.conclusion || check.state || check.status || '').toUpperCase();
+        if (state === 'SUCCESS' || state === 'PASS' || state === 'NEUTRAL' || state === 'SKIPPED')
             counts.success += 1;
-        else if (state === 'FAILURE' || state === 'FAIL' || state === 'ERROR' || state === 'CANCELLED' || state === 'TIMED_OUT')
+        else if (state === 'FAILURE' || state === 'FAIL' || state === 'ERROR' || state === 'CANCELLED' || state === 'TIMED_OUT' || state === 'ACTION_REQUIRED' || state === 'STARTUP_FAILURE')
             counts.failure += 1;
         else
             counts.pending += 1;
@@ -47,70 +58,70 @@ function snapshot(pr) {
         assignees: (pr.assignees ?? []).map((user) => user.login ?? '').filter(Boolean),
         reviewers: (pr.reviewRequests ?? []).map((user) => user.login ?? user.name ?? '').filter(Boolean),
         checks: counts,
-        autoMerge: pr.autoMergeRequest ?? undefined,
+        autoMerge: pr.autoMergeRequest ?? null,
     };
 }
-/** Fields requested by `gh pr list` — enough to triage without reading each PR. */
-const PR_LIST_FIELDS = [
-    'number', 'title', 'state', 'isDraft', 'author', 'baseRefName', 'headRefName',
-    'url', 'createdAt', 'updatedAt', 'labels', 'reviewDecision',
-].join(',');
-/** A compact row for `gh_pr` `action: "list"`. */
-function listSnapshot(pr) {
+async function listItems(kind, repo, args, opts) {
+    if (args.page && args.page !== 1)
+        return err('bad-args', 'Use nextCursor as cursor for issue and PR lists.');
+    const state = args.state ?? 'open';
+    const filters = ['repo:' + repo, 'is:' + kind, 'sort:' + String(args.sort ?? 'updated-desc')];
+    if (state !== 'all')
+        filters.push('is:' + String(state));
+    for (const key of ['author', 'assignee', 'label', 'base']) {
+        const value = optionalString(args, key);
+        if (value)
+            filters.push(key + ':' + JSON.stringify(value));
+    }
+    const fragment = kind === 'pr' ? 'PullRequest' : 'Issue';
+    const extra = kind === 'pr' ? 'isDraft headRefName baseRefName reviewDecision' : '';
+    const query = 'query($q:String!,$limit:Int!,$after:String){search(query:$q,type:ISSUE,first:$limit,after:$after){'
+        + 'issueCount pageInfo{hasNextPage endCursor} nodes{... on ' + fragment + ' {'
+        + 'number title state author{login} url createdAt updatedAt labels(first:10){nodes{name}} assignees(first:10){nodes{login}} '
+        + extra + '}}}}';
+    const data = await ghGraphql(query, { q: filters.join(' '), limit: pagination(args).limit, after: args.cursor ?? null }, opts);
+    const rows = data.search.nodes.filter(node => node?.number).map(item => ({
+        number: item.number, title: item.title, state: item.state, author: item.author?.login,
+        url: item.url, createdAt: item.createdAt, updatedAt: item.updatedAt,
+        labels: item.labels?.nodes.map(label => label.name), assignees: item.assignees?.nodes.map(user => user.login),
+        draft: item.isDraft, head: item.headRefName, base: item.baseRefName, reviewDecision: item.reviewDecision,
+    }));
     return {
-        number: pr.number ?? 0,
-        title: pr.title ?? '',
-        state: pr.state ?? '',
-        draft: pr.isDraft === true,
-        author: pr.author?.login ?? '',
-        base: pr.baseRefName ?? '',
-        head: pr.headRefName ?? '',
-        reviewDecision: pr.reviewDecision ?? '',
-        labels: (pr.labels ?? []).map((label) => label.name ?? '').filter(Boolean),
-        url: pr.url ?? '',
-        createdAt: pr.createdAt ?? '',
-        updatedAt: pr.updatedAt ?? '',
+        status: 'ok', repo, action: 'list', count: rows.length, total: data.search.issueCount,
+        [kind === 'pr' ? 'pullRequests' : 'issues']: rows,
+        ...data.search.pageInfo.hasNextPage ? { nextCursor: data.search.pageInfo.endCursor } : {},
     };
 }
-/** Read one PR snapshot. */
-async function readPr(repo, number, opts) {
-    return ghJson(['pr', 'view', String(number), '-R', repo, '--json', PR_FIELDS], opts);
+async function threads(repo, number, args, opts) {
+    const [owner, name] = repo.split('/');
+    const result = await ghGraphql('query($owner:String!,$name:String!,$number:Int!,$limit:Int!,$after:String){repository(owner:$owner,name:$name){'
+        + 'pullRequest(number:$number){reviewThreads(first:$limit,after:$after){pageInfo{hasNextPage endCursor}'
+        + 'nodes{id isResolved isOutdated path line comments(first:10){pageInfo{hasNextPage} nodes{author{login} body}}}}}}}', { owner, name, number, limit: pagination(args).limit, after: args.cursor ?? null }, opts);
+    const section = result.repository.pullRequest.reviewThreads;
+    return {
+        threads: section.nodes.map(thread => ({
+            id: thread.id, resolved: thread.isResolved, outdated: thread.isOutdated, path: thread.path, line: thread.line,
+            comments: thread.comments.nodes.map(item => ({ author: item.author?.login, body: cap(item.body, 2000) })),
+            commentsTruncated: thread.comments.pageInfo.hasNextPage,
+        })),
+        ...section.pageInfo.hasNextPage ? { nextCursor: section.pageInfo.endCursor } : {},
+    };
 }
-/** The default branch of a repository. */
-async function defaultBranch(repo, opts) {
-    const data = await ghApi(`repos/${repo}`, opts);
-    return data.default_branch ?? 'main';
+async function comments(repo, number, query, opts) {
+    const items = await ghApi('repos/' + repo + '/issues/' + number + '/comments?' + query, opts);
+    return items.map(item => ({
+        id: item.id, author: item.user?.login, body: cap(item.body ?? '', 4000), createdAt: item.created_at, url: item.html_url,
+    }));
 }
-/**
- * `gh_pr` — list pull requests or read one with its files, diff, checks, reviews, and threads.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function prTool(runtime) {
     return {
-        name: 'gh_pr',
-        description: 'List pull requests (`action: "list"`, filtered by state/author/label/base) or read one '
-            + '(`action: "read"`, with its metadata, changed files, unified diff, CI checks, reviews, review threads, and comments). '
-            + 'Select sections with `include` to keep a read small.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                action: { type: 'string', enum: ['read', 'list'], description: '`read` one pull request by `number` (default), or `list` pull requests.' },
-                number: { type: 'integer', description: 'Pull request number (required for `action: "read"`).' },
-                state: { type: 'string', enum: ['open', 'closed', 'merged', 'all'], description: 'For list: which pull requests to return (default `open`).' },
-                author: { type: 'string', description: 'For list: only pull requests by this login.' },
-                label: { type: 'string', description: 'For list: only pull requests with this label.' },
-                base: { type: 'string', description: 'For list: only pull requests targeting this branch.' },
-                limit: { type: 'integer', description: 'For list: maximum pull requests (default 20, max 100).' },
-                include: {
-                    type: 'array',
-                    description: 'Sections to include. Defaults to metadata, files, checks, reviews.',
-                    items: { type: 'string', enum: ['metadata', 'files', 'diff', 'checks', 'reviews', 'threads', 'comments'] },
-                },
-            },
-        },
+        name: 'bgh_pr',
+        description: 'List PRs via cursor, or read by number. Metadata and CI summary by default. Use page for comments, files and reviews, cursor for threads.',
+        parameters: parameters({
+            repo: repoField, number: numberField, ...listFilters, base: textField,
+            state: { type: 'string', enum: ['open', 'closed', 'merged', 'all'] },
+            include: { type: 'array', items: { type: 'string', enum: ['metadata', 'files', 'patches', 'diff', 'checks', 'reviews', 'threads', 'comments'] } },
+        }),
         output: OUTPUT,
         timeoutMs: 90_000,
         async execute(args, exec) {
@@ -120,110 +131,75 @@ export function prTool(runtime) {
             const resolution = await resolveRepo(runtime, exec, args.repo);
             if (!resolution.ok)
                 return resolution.error;
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const action = optionalString(args, 'action') ?? 'read';
-            if (action === 'list') {
-                const limit = optionalInt(args, 'limit', 20, 100);
-                const cmd = ['pr', 'list', '-R', resolution.repo, '--limit', String(limit), '--json', PR_LIST_FIELDS];
-                const state = optionalString(args, 'state');
-                if (state !== undefined)
-                    cmd.push('--state', state);
-                const author = optionalString(args, 'author');
-                if (author !== undefined)
-                    cmd.push('--author', author);
-                const label = optionalString(args, 'label');
-                if (label !== undefined)
-                    cmd.push('--label', label);
-                const base = optionalString(args, 'base');
-                if (base !== undefined)
-                    cmd.push('--base', base);
-                const prs = await ghJson(cmd, opts);
-                return { status: 'ok', repo: resolution.repo, action: 'list', count: prs.length, pullRequests: prs.map(listSnapshot) };
-            }
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            if (number <= 0)
-                return err('bad-args', '`number` is required when `action` is "read"');
-            const requested = Array.isArray(args.include) ? args.include.filter((item) => typeof item === 'string') : [];
-            const include = new Set(requested.length > 0 ? requested : ['metadata', 'files', 'checks', 'reviews']);
-            const pr = await readPr(resolution.repo, number, opts);
-            const result = { status: 'ok', repo: resolution.repo, pullRequest: snapshot(pr) };
-            if (include.has('files')) {
-                const files = await ghApi(`repos/${resolution.repo}/pulls/${number}/files?per_page=100`, opts).catch(() => []);
-                result.files = files.map((file) => ({
-                    path: file.filename ?? '',
-                    status: file.status ?? '',
-                    additions: file.additions ?? 0,
-                    deletions: file.deletions ?? 0,
-                    ...file.patch !== undefined ? { patch: cap(file.patch, runtime.config.maxDiffChars / 8) } : {},
+            const { repo } = resolution;
+            const opts = options(runtime, exec.signal);
+            if (args.action === 'list')
+                return listItems('pr', repo, args, opts);
+            const number = optionalInt(args, 'number', 0, Number.MAX_SAFE_INTEGER);
+            if (!number)
+                return err('bad-args', 'Provide a pull request number or use action=list.');
+            const include = new Set((args.include ?? []));
+            const page = pagination(args);
+            const pr = await ghJson(['pr', 'view', String(number), '-R', repo, '--json', PR_FIELDS], opts);
+            const result = { status: 'ok', repo, pullRequest: snapshot(pr) };
+            const next = [];
+            if (include.has('checks')) {
+                result.checks = (pr.statusCheckRollup ?? []).map(check => ({
+                    name: check.name || check.context, state: check.conclusion || check.state || check.status,
+                    link: check.detailsUrl || check.targetUrl,
                 }));
             }
+            if (include.has('files') || include.has('patches')) {
+                const files = await ghApi('repos/' + repo + '/pulls/' + number + '/files?' + page.query, opts);
+                let budget = runtime.config.maxDiffChars;
+                result.files = files.map(file => {
+                    const patch = include.has('patches') && file.patch && budget > 0 ? cap(file.patch, budget) : undefined;
+                    if (patch)
+                        budget -= patch.length;
+                    return { path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, patch };
+                });
+                if (budget < 0)
+                    result.patchesTruncated = true;
+                if (page.meta(files.length, pr.changedFiles).nextPage)
+                    next.push('files');
+            }
             if (include.has('diff')) {
-                const diff = await runGh(['pr', 'diff', String(number), '-R', resolution.repo], opts);
+                const diff = await runGh(['pr', 'diff', String(number), '-R', repo], opts);
+                if (diff.code !== 0)
+                    throw ghFailure(diff);
                 result.diff = cap(diff.stdout, runtime.config.maxDiffChars);
                 result.diffTruncated = diff.stdout.length > runtime.config.maxDiffChars;
             }
-            if (include.has('checks')) {
-                const checks = await runGh(['pr', 'checks', String(number), '-R', resolution.repo, '--json', 'name,state,bucket,link,workflow'], opts);
-                try {
-                    result.checks = JSON.parse(checks.stdout);
-                }
-                catch {
-                    result.checks = [];
-                }
-            }
             if (include.has('reviews')) {
-                const reviews = await ghApi(`repos/${resolution.repo}/pulls/${number}/reviews?per_page=100`, opts).catch(() => []);
-                result.reviews = reviews.map((review) => ({
-                    id: review.id ?? 0,
-                    author: review.user?.login ?? '',
-                    state: review.state ?? '',
-                    body: cap(review.body ?? '', 4_000),
-                    submittedAt: review.submitted_at ?? '',
+                const reviews = await ghApi('repos/' + repo + '/pulls/' + number + '/reviews?' + page.query, opts);
+                result.reviews = reviews.map(review => ({
+                    id: review.id, author: review.user?.login, state: review.state, body: cap(review.body ?? '', 4000), submittedAt: review.submitted_at,
                 }));
+                if (page.meta(reviews.length).nextPage)
+                    next.push('reviews');
             }
-            if (include.has('threads')) {
-                const threads = await ghGraphql('query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:20){nodes{author{login} body}}}}}}}', { owner: resolution.repo.split('/')[0] ?? '', name: resolution.repo.split('/')[1] ?? '', number }, opts).catch(() => null);
-                const nodes = threads?.repository?.pullRequest?.reviewThreads?.nodes ?? [];
-                result.threads = nodes.map((thread) => ({
-                    id: thread.id ?? '',
-                    resolved: thread.isResolved === true,
-                    outdated: thread.isOutdated === true,
-                    path: thread.path ?? '',
-                    line: thread.line ?? 0,
-                    comments: (thread.comments?.nodes ?? []).map((comment) => ({ author: comment.author?.login ?? '', body: cap(comment.body ?? '', 2_000) })),
-                }));
-            }
+            if (include.has('threads'))
+                Object.assign(result, await threads(repo, number, args, opts));
             if (include.has('comments')) {
-                const comments = await ghApi(`repos/${resolution.repo}/issues/${number}/comments?per_page=100`, opts).catch(() => []);
-                result.comments = comments.map((comment) => ({ id: comment.id ?? 0, author: comment.user?.login ?? '', body: cap(comment.body ?? '', 4_000), createdAt: comment.created_at ?? '' }));
+                const items = await comments(repo, number, page.query, opts);
+                result.comments = items;
+                if (page.meta(items.length).nextPage)
+                    next.push('comments');
             }
+            if (next.length)
+                Object.assign(result, { nextPage: page.page + 1, continueSections: next });
             return result;
         },
     };
 }
-/**
- * `gh_pr_create` — open a pull request.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
-export function prCreateTool(runtime) {
+export function issueTool(runtime) {
     return {
-        name: 'gh_pr_create',
-        description: 'Open a pull request. The head branch must already exist on the remote — commit and push first (or use `gh_push_files`). '
-            + 'Returns the PR number and URL.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                title: { type: 'string', description: 'Pull request title.' },
-                body: { type: 'string', description: 'Pull request description (Markdown).' },
-                base: { type: 'string', description: 'Target branch. Defaults to the repository default branch.' },
-                head: { type: 'string', description: 'Source branch. Defaults to the current workspace branch.' },
-                draft: { type: 'boolean', description: 'Open as a draft.' },
-            },
-            required: ['title'],
-        },
+        name: 'bgh_issue',
+        description: 'List issues via cursor, or read one by number including a page of comments. Set includeComments=false for only the issue.',
+        parameters: parameters({
+            repo: repoField, number: numberField, ...listFilters,
+            state: { type: 'string', enum: ['open', 'closed', 'all'] }, includeComments: { type: 'boolean' },
+        }),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
@@ -233,115 +209,122 @@ export function prCreateTool(runtime) {
             const resolution = await resolveRepo(runtime, exec, args.repo);
             if (!resolution.ok)
                 return resolution.error;
-            const title = requiredString(args, 'title');
-            if (title === null)
-                return err('bad-args', '`title` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            let head = optionalString(args, 'head');
-            if (head === undefined) {
-                const workspace = await readWorkspace(await runtime.workspaceDir(exec), exec.signal);
-                if (workspace.repo === resolution.repo && workspace.branch !== null)
-                    head = workspace.branch;
-            }
-            if (head === undefined)
-                return err('no-head', 'no head branch was given and the workspace is not on a branch of this repository', 'Pass `head`, or push a branch first.');
-            const base = optionalString(args, 'base') ?? await defaultBranch(resolution.repo, opts);
-            const created = await ghApi(`repos/${resolution.repo}/pulls`, { ...opts, method: 'POST', body: { title, head, base, draft: optionalBool(args, 'draft'), ...optionalString(args, 'body') !== undefined ? { body: optionalString(args, 'body') } : {} } });
+            const { repo } = resolution;
+            const opts = options(runtime, exec.signal);
+            if (args.action === 'list')
+                return listItems('issue', repo, args, opts);
+            const number = optionalInt(args, 'number', 0, Number.MAX_SAFE_INTEGER);
+            if (!number)
+                return err('bad-args', 'Provide an issue number or use action=list.');
+            const item = await ghApi('repos/' + repo + '/issues/' + number, opts);
+            if (item.pull_request)
+                return err('not-issue', 'This item is a pull request. Use bgh_pr.');
+            const issue = {
+                number, title: item.title, state: item.state, author: item.user?.login, body: cap(item.body ?? '', runtime.config.maxReadChars),
+                labels: (item.labels ?? []).map(label => label.name), assignees: (item.assignees ?? []).map(user => user.login),
+                url: item.html_url, createdAt: item.created_at, updatedAt: item.updated_at, commentCount: item.comments,
+            };
+            if (args.includeComments === false)
+                return { status: 'ok', repo, issue };
+            const page = pagination(args);
+            const entries = item.comments === 0 ? [] : await comments(repo, number, page.query, opts);
+            return { status: 'ok', repo, issue, comments: entries, ...page.meta(entries.length, item.comments) };
+        },
+    };
+}
+function pick(args, keys) {
+    return Object.fromEntries(keys.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+}
+/** GitHub may silently omit assignments when the account lacks triage permission. */
+function ignoredAssignments(args, item) {
+    function match(wanted, actual) {
+        const names = new Set(actual.map(name => name.toLowerCase()));
+        return names.size === wanted.length && wanted.every(name => names.has(name.toLowerCase()));
+    }
+    const ignored = [];
+    if (Array.isArray(args.labels) && !match(args.labels, (item.labels ?? []).map(row => row.name)))
+        ignored.push('labels');
+    if (Array.isArray(args.assignees) && !match(args.assignees, (item.assignees ?? []).map(row => row.login)))
+        ignored.push('assignees');
+    return ignored;
+}
+function uncertain() {
+    return err('unknown-result', 'GitHub did not confirm the requested change.', 'Check the remote state before retrying.');
+}
+async function staleEdit(args, path, opts) {
+    if (args.updatedAt === undefined)
+        return false;
+    const latest = await ghApi(path, opts);
+    return latest.number !== args.number || latest.updated_at !== args.updatedAt;
+}
+export function prCreateTool(runtime) {
+    return {
+        name: 'bgh_pr_create',
+        description: 'Open a PR from a pushed branch. Defaults to the workspace head and repo default base. Supports draft PRs.',
+        parameters: parameters({
+            repo: repoField, title: textField, body: textField, head: textField, base: textField, draft: { type: 'boolean' },
+        }, ['title']),
+        output: OUTPUT,
+        timeoutMs: 60_000,
+        async execute(args, exec) {
+            const created = await ghApi('repos/' + String(args.repo) + '/pulls', {
+                ...options(runtime, exec.signal), method: 'POST', body: pick(args, ['title', 'body', 'head', 'base', 'draft']),
+            });
+            if (!Number.isSafeInteger(created?.number) || created.number < 1)
+                return uncertain();
             return {
-                status: 'ok',
-                repo: resolution.repo,
-                number: created.number ?? 0,
-                url: created.html_url ?? '',
-                state: created.state ?? 'open',
-                draft: created.draft === true,
-                base: created.base?.ref ?? base,
-                head: created.head?.ref ?? head,
+                status: 'ok', repo: args.repo, number: created.number, state: created.state, url: created.html_url,
+                draft: created.draft, head: args.head, base: args.base,
+            };
+        },
+    };
+}
+export function prUpdateTool(runtime) {
+    return {
+        name: 'bgh_pr_update',
+        description: 'Edit a PR, open/close it, set draft state, request reviewers or add labels.',
+        parameters: parameters({
+            repo: repoField, number: numberField, title: textField, body: textField, base: textField,
+            state: stateField, draft: { type: 'boolean' }, reviewers: listField, labels: listField, expectedUpdatedAt: expectedEdit,
+        }, ['number']),
+        output: OUTPUT,
+        timeoutMs: 60_000,
+        async execute(args, exec) {
+            const opts = options(runtime, exec.signal);
+            const { repo, number } = args;
+            const path = 'repos/' + String(repo) + '/pulls/' + String(number);
+            if (await staleEdit(args, path, opts))
+                return err('conflict', 'The PR changed after approval. Inspect it before editing.');
+            const patch = pick(args, ['title', 'body', 'base', 'state']);
+            if (Object.keys(patch).length) {
+                const item = await ghApi(path, { ...opts, method: 'PATCH', body: patch });
+                if (item?.number !== number)
+                    return uncertain();
+            }
+            if (typeof args.draft === 'boolean') {
+                const mutation = args.draft
+                    ? 'mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{isDraft}}}'
+                    : 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}';
+                const data = await ghGraphql(mutation, { id: args.nodeId }, opts);
+                const updated = args.draft ? data.convertPullRequestToDraft : data.markPullRequestReadyForReview;
+                if (updated?.pullRequest?.isDraft !== args.draft)
+                    return uncertain();
+            }
+            if (args.reviewers) {
+                await ghApi(path + '/requested_reviewers', { ...opts, method: 'POST', body: { reviewers: args.reviewers } });
+            }
+            if (args.labels) {
+                await ghApi('repos/' + String(repo) + '/issues/' + String(number) + '/labels', { ...opts, method: 'POST', body: { labels: args.labels } });
+            }
+            return {
+                status: 'ok', repo, number, url: webBase(opts.host) + '/' + String(repo) + '/pull/' + String(number),
+                changed: Object.keys(pick(args, ['title', 'body', 'base', 'state', 'draft', 'reviewers', 'labels'])),
             };
         },
     };
 }
 /**
- * `gh_pr_update` — edit a pull request, toggle draft state, or change reviewers and labels.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
-export function prUpdateTool(runtime) {
-    return {
-        name: 'gh_pr_update',
-        description: 'Update a pull request: title, body, base branch, open/closed state, draft state, requested reviewers, or labels.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Pull request number.' },
-                title: { type: 'string', description: 'New title.' },
-                body: { type: 'string', description: 'New description.' },
-                base: { type: 'string', description: 'New target branch.' },
-                state: { type: 'string', enum: ['open', 'closed'], description: 'New state.' },
-                draft: { type: 'boolean', description: 'true converts to draft, false marks ready for review.' },
-                reviewers: { type: 'array', items: { type: 'string' }, description: 'Reviewers to request.' },
-                labels: { type: 'array', items: { type: 'string' }, description: 'Labels to add.' },
-            },
-            required: ['number'],
-        },
-        output: OUTPUT,
-        timeoutMs: 60_000,
-        async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            if (number <= 0)
-                return err('bad-args', '`number` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const patch = {};
-            const title = optionalString(args, 'title');
-            if (title !== undefined)
-                patch.title = title;
-            const body = optionalString(args, 'body');
-            if (body !== undefined)
-                patch.body = body;
-            const base = optionalString(args, 'base');
-            if (base !== undefined)
-                patch.base = base;
-            const state = optionalString(args, 'state');
-            if (state !== undefined)
-                patch.state = state;
-            if (Object.keys(patch).length > 0) {
-                await ghApi(`repos/${resolution.repo}/pulls/${number}`, { ...opts, method: 'PATCH', body: patch });
-            }
-            if (typeof args.draft === 'boolean') {
-                const pr = await readPr(resolution.repo, number, opts);
-                const nodeId = await ghApi(`repos/${resolution.repo}/pulls/${number}`, opts);
-                if (typeof nodeId.node_id === 'string' && nodeId.node_id !== '') {
-                    const mutation = args.draft
-                        ? 'mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{isDraft}}}'
-                        : 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}';
-                    await ghGraphql(mutation, { id: nodeId.node_id }, opts);
-                }
-                else if (pr.number === undefined) {
-                    return err('not-found', `pull request #${number} was not found`);
-                }
-            }
-            const reviewers = Array.isArray(args.reviewers) ? args.reviewers.filter((item) => typeof item === 'string') : [];
-            if (reviewers.length > 0) {
-                await ghApi(`repos/${resolution.repo}/pulls/${number}/requested_reviewers`, { ...opts, method: 'POST', body: { reviewers } });
-            }
-            const labels = Array.isArray(args.labels) ? args.labels.filter((item) => typeof item === 'string') : [];
-            if (labels.length > 0) {
-                await ghApi(`repos/${resolution.repo}/issues/${number}/labels`, { ...opts, method: 'POST', body: { labels } });
-            }
-            const updated = await readPr(resolution.repo, number, opts);
-            return { status: 'ok', repo: resolution.repo, pullRequest: snapshot(updated) };
-        },
-    };
-}
-/**
- * Validate the inline `comments` argument of `gh_pr_review`.
+ * Validate the inline `comments` argument of `bgh_pr_review`.
  *
  * The GitHub review endpoint takes inline comments as `{ path, body, line, side }`
  * entries on the same request, so one call produces a review with all of them.
@@ -359,386 +342,180 @@ export function parseReviewComments(raw) {
             return { ok: false, error: err('bad-args', 'every inline comment must be an object with `path`, `line`, and `body`') };
         }
         const record = entry;
-        const path = typeof record.path === 'string' ? record.path.trim() : '';
-        const body = typeof record.body === 'string' ? record.body.trim() : '';
-        const line = typeof record.line === 'number' ? record.line : Number(record.line);
-        if (path === '')
+        const path = typeof record.path === 'string' ? record.path : '';
+        const body = typeof record.body === 'string' ? record.body : '';
+        const line = record.line;
+        if (!isRepoPath(path))
             return { ok: false, error: err('bad-args', 'every inline comment needs a non-empty `path`') };
-        if (body === '')
+        if (!body.trim())
             return { ok: false, error: err('bad-args', `inline comment on "${path}" needs a non-empty \`body\``) };
-        if (!Number.isInteger(line) || line < 1) {
+        if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) {
             return { ok: false, error: err('bad-args', `inline comment on "${path}" needs a positive integer \`line\``) };
         }
+        if (record.side !== undefined && record.side !== 'LEFT' && record.side !== 'RIGHT')
+            return { ok: false, error: err('bad-args', 'Invalid review side.') };
         const side = record.side === 'LEFT' ? 'LEFT' : 'RIGHT';
-        const startLine = typeof record.startLine === 'number' ? record.startLine : Number(record.startLine);
-        const hasStart = record.startLine !== undefined && Number.isFinite(startLine);
-        if (hasStart && (startLine < 1 || startLine > line)) {
+        const startLine = record.startLine;
+        if (startLine !== undefined && (typeof startLine !== 'number' || !Number.isSafeInteger(startLine) || startLine < 1 || startLine > line)) {
             return { ok: false, error: err('bad-args', `inline comment on "${path}" needs \`startLine\` between 1 and \`line\``) };
         }
-        comments.push({ path, body, line, side, ...hasStart ? { startLine } : {} });
+        comments.push({ path, body, line, side, ...typeof startLine === 'number' && startLine < line ? { startLine } : {} });
     }
     return { ok: true, comments };
 }
-/**
- * `gh_pr_review` — submit a review (optionally with inline comments) or resolve/unresolve a thread.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function prReviewTool(runtime) {
     return {
-        name: 'gh_pr_review',
-        description: 'Submit a pull request review (`approve`, `comment`, `request-changes`) with an optional body and optional '
-            + 'inline `comments` on specific diff lines, or resolve/unresolve one review thread by id.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Pull request number.' },
-                action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'], description: 'What to do.' },
-                body: { type: 'string', description: 'Review body (required for request-changes; otherwise optional when `comments` is given).' },
-                threadId: { type: 'string', description: 'Review thread id for resolve/unresolve.' },
-                comments: {
-                    type: 'array',
-                    description: 'Inline comments attached to this review in the same call. Each needs `path`, `line`, and `body`.',
-                    items: {
-                        type: 'object',
-                        additionalProperties: false,
-                        properties: {
-                            path: { type: 'string', description: 'Repository-relative path in the diff.' },
-                            line: { type: 'integer', description: 'Line number on the chosen `side`.' },
-                            side: { type: 'string', enum: ['LEFT', 'RIGHT'], description: 'Diff side; defaults to RIGHT (the new file).' },
-                            startLine: { type: 'integer', description: 'First line of a multi-line comment; must be at most `line`.' },
-                            body: { type: 'string', description: 'Comment body (Markdown).' },
-                        },
-                        required: ['path', 'line', 'body'],
-                    },
-                },
+        name: 'bgh_pr_review',
+        description: 'Review a PR with optional line comments. A request for changes requires a body. Thread actions take threadId.',
+        parameters: parameters({
+            repo: repoField, number: numberField, expectedHeadSha: expectedHead, body: textField, threadId: textField,
+            action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'] },
+            comments: {
+                type: 'array',
+                items: parameters({
+                    path: textField, line: numberField, startLine: numberField, body: textField,
+                    side: { type: 'string', enum: ['LEFT', 'RIGHT'] },
+                }, ['path', 'line', 'body']),
             },
-            required: ['number', 'action'],
-        },
+        }, ['number', 'action']),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            const action = requiredString(args, 'action');
-            if (number <= 0 || action === null)
-                return err('bad-args', '`number` and `action` are required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
+            const opts = options(runtime, exec.signal);
+            const { repo, number, action, threadId } = args;
             if (action === 'resolve-thread' || action === 'unresolve-thread') {
-                const threadId = requiredString(args, 'threadId');
-                if (threadId === null)
-                    return err('bad-args', '`threadId` is required for thread actions');
                 const mutation = action === 'resolve-thread'
                     ? 'mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
                     : 'mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}';
-                await ghGraphql(mutation, { id: threadId }, opts);
-                return { status: 'ok', repo: resolution.repo, number, action, threadId, resolved: action === 'resolve-thread' };
+                const data = await ghGraphql(mutation, { id: threadId }, opts);
+                const updated = action === 'resolve-thread' ? data.resolveReviewThread : data.unresolveReviewThread;
+                if (updated?.thread?.isResolved !== (action === 'resolve-thread'))
+                    return uncertain();
+                return { status: 'ok', repo, number, action, threadId, resolved: action === 'resolve-thread' };
             }
             const parsed = parseReviewComments(args.comments);
             if (!parsed.ok)
                 return parsed.error;
-            const comments = parsed.comments;
-            const body = optionalString(args, 'body') ?? '';
-            if (action === 'request-changes' && body === '') {
-                return err('bad-args', 'a review body is required for "request-changes" even when inline comments are given');
-            }
-            if (action !== 'request-changes' && body === '' && comments.length === 0) {
-                return err('bad-args', `a review body or at least one inline comment is required for "${action}"`);
-            }
+            const notes = parsed.comments.map(({ startLine, ...note }) => ({
+                ...note, ...startLine ? { start_line: startLine, start_side: note.side } : {},
+            }));
             const event = action === 'approve' ? 'APPROVE' : action === 'request-changes' ? 'REQUEST_CHANGES' : 'COMMENT';
-            const review = await ghApi(`repos/${resolution.repo}/pulls/${number}/reviews`, {
-                ...opts,
-                method: 'POST',
-                body: { event, ...body !== '' ? { body } : {}, ...comments.length > 0 ? { comments } : {} },
+            const current = await ghApi('repos/' + String(repo) + '/pulls/' + String(number), opts);
+            if (current.head.sha !== args.headSha)
+                return err('conflict', 'The PR changed after approval. Review the latest head.');
+            const review = await ghApi('repos/' + String(repo) + '/pulls/' + String(number) + '/reviews', {
+                ...opts, method: 'POST',
+                body: { event, commit_id: args.headSha, ...pick(args, ['body']), ...notes.length ? { comments: notes } : {} },
             });
-            return {
-                status: 'ok',
-                repo: resolution.repo,
-                number,
-                action,
-                reviewId: review.id ?? 0,
-                state: review.state ?? event,
-                url: review.html_url ?? '',
-                inlineComments: comments.length,
-            };
+            if (!review?.id)
+                return uncertain();
+            return { status: 'ok', repo, number, action, reviewId: review.id, state: review.state, url: review.html_url, inlineComments: notes.length };
         },
     };
 }
-/**
- * `gh_pr_comment` — add a conversation comment to a pull request.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function prCommentTool(runtime) {
     return {
-        name: 'gh_pr_comment',
-        description: 'Add a comment to a pull request conversation (not an inline review comment — pass `comments` to `gh_pr_review` for those).',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Pull request number.' },
-                body: { type: 'string', description: 'Comment body (Markdown).' },
-            },
-            required: ['number', 'body'],
-        },
+        name: 'bgh_pr_comment',
+        description: 'Add a PR conversation comment. Use bgh_pr_review for inline comments.',
+        parameters: parameters({ repo: repoField, number: numberField, body: textField }, ['number', 'body']),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            const body = requiredString(args, 'body');
-            if (number <= 0 || body === null)
-                return err('bad-args', '`number` and `body` are required');
-            const comment = await ghApi(`repos/${resolution.repo}/issues/${number}/comments`, { token: auth.auth.token, host: auth.auth.host, signal: exec.signal, method: 'POST', body: { body } });
-            return { status: 'ok', repo: resolution.repo, number, commentId: comment.id ?? 0, url: comment.html_url ?? '' };
+            const { repo, number } = args;
+            const result = await ghApi('repos/' + String(repo) + '/issues/' + String(number) + '/comments', { ...options(runtime, exec.signal), method: 'POST', body: { body: args.body } });
+            if (!result?.id)
+                return uncertain();
+            return { status: 'ok', repo, number, commentId: result.id, url: result.html_url };
         },
     };
 }
-/**
- * `gh_pr_merge` — merge a pull request.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function prMergeTool(runtime) {
     return {
-        name: 'gh_pr_merge',
-        description: 'Merge a pull request with `merge`, `squash`, or `rebase`. Optionally delete the head branch afterwards.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Pull request number.' },
-                method: { type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'Merge method. Defaults to `squash`.' },
-                deleteBranch: { type: 'boolean', description: 'Delete the head branch after merging.' },
-            },
-            required: ['number'],
-        },
+        name: 'bgh_pr_merge',
+        description: 'Merge the approved PR head using squash (default), merge or rebase. Keeps the source branch.',
+        parameters: parameters({
+            repo: repoField, number: numberField, expectedHeadSha: expectedHead,
+            method: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
+            deleteBranch: { type: 'boolean', description: 'Legacy option. Must be omitted or false.' },
+        }, ['number']),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            if (number <= 0)
-                return err('bad-args', '`number` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const method = optionalString(args, 'method') ?? 'squash';
-            const pr = await readPr(resolution.repo, number, opts);
-            const result = await ghApi(`repos/${resolution.repo}/pulls/${number}/merge`, { ...opts, method: 'PUT', body: { merge_method: method } });
-            let branchDeleted = false;
-            if (optionalBool(args, 'deleteBranch') && pr.headRefName !== undefined && pr.headRefName !== '') {
-                branchDeleted = await ghApi(`repos/${resolution.repo}/git/refs/heads/${encodeURIComponent(pr.headRefName)}`, { ...opts, method: 'DELETE' })
-                    .then(() => true)
-                    .catch(() => false);
+            const opts = options(runtime, exec.signal);
+            const { repo, number, headSha, base } = args;
+            const path = 'repos/' + String(repo) + '/pulls/' + String(number);
+            const pr = await ghApi(path, opts);
+            if (pr.head.sha !== headSha || pr.base.ref !== base) {
+                return err('conflict', 'The PR head or target branch changed. Review it again before merging.');
             }
+            const method = args.method ?? 'squash';
+            const result = await ghApi(path + '/merge', { ...opts, method: 'PUT', body: { merge_method: method, sha: headSha } });
+            if (!result.merged)
+                return err('not-merged', 'GitHub did not merge this PR. Inspect the current status before retrying.');
             return {
-                status: 'ok',
-                repo: resolution.repo,
-                number,
-                merged: result.merged === true,
-                method,
-                sha: result.sha ?? '',
-                message: result.message ?? '',
-                branchDeleted,
+                status: 'ok', repo, number, method, sha: result.sha, merged: true, branchDeleted: false,
+                url: webBase(opts.host) + '/' + String(repo) + '/pull/' + String(number),
             };
         },
     };
 }
-/**
- * `gh_issue` — read an issue with its comments.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
-export function issueTool(runtime) {
-    return {
-        name: 'gh_issue',
-        description: 'Read an issue: title, body, state, labels, assignees, and comments.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Issue number.' },
-            },
-            required: ['number'],
-        },
-        output: OUTPUT,
-        timeoutMs: 60_000,
-        async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            if (number <= 0)
-                return err('bad-args', '`number` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const issue = await ghApi(`repos/${resolution.repo}/issues/${number}`, opts);
-            const comments = await ghApi(`repos/${resolution.repo}/issues/${number}/comments?per_page=100`, opts).catch(() => []);
-            return {
-                status: 'ok',
-                repo: resolution.repo,
-                issue: {
-                    number: issue.number ?? number,
-                    title: issue.title ?? '',
-                    state: issue.state ?? '',
-                    author: issue.user?.login ?? '',
-                    body: cap(issue.body ?? '', runtime.config.maxReadChars),
-                    labels: (issue.labels ?? []).map((label) => label.name ?? '').filter(Boolean),
-                    assignees: (issue.assignees ?? []).map((user) => user.login ?? '').filter(Boolean),
-                    url: issue.html_url ?? '',
-                    createdAt: issue.created_at ?? '',
-                    updatedAt: issue.updated_at ?? '',
-                    commentCount: issue.comments ?? comments.length,
-                },
-                comments: comments.map((comment) => ({ id: comment.id ?? 0, author: comment.user?.login ?? '', body: cap(comment.body ?? '', 4_000), createdAt: comment.created_at ?? '' })),
-            };
-        },
-    };
-}
-/**
- * `gh_issue_create` — open an issue.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function issueCreateTool(runtime) {
     return {
-        name: 'gh_issue_create',
-        description: 'Open a GitHub issue with a title, optional Markdown body, labels, and assignees.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                title: { type: 'string', description: 'Issue title.' },
-                body: { type: 'string', description: 'Issue body (Markdown).' },
-                labels: { type: 'array', items: { type: 'string' }, description: 'Labels to apply.' },
-                assignees: { type: 'array', items: { type: 'string' }, description: 'Assignees to set.' },
-            },
-            required: ['title'],
-        },
+        name: 'bgh_issue_create',
+        description: 'Create an issue with optional Markdown body, labels and assignees.',
+        parameters: parameters({
+            repo: repoField, title: textField, body: textField, labels: listField, assignees: listField,
+        }, ['title']),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const title = requiredString(args, 'title');
-            if (title === null)
-                return err('bad-args', '`title` is required');
-            const body = optionalString(args, 'body');
-            const labels = Array.isArray(args.labels) ? args.labels.filter((item) => typeof item === 'string') : [];
-            const assignees = Array.isArray(args.assignees) ? args.assignees.filter((item) => typeof item === 'string') : [];
-            const issue = await ghApi(`repos/${resolution.repo}/issues`, {
-                token: auth.auth.token,
-                host: auth.auth.host,
-                signal: exec.signal,
-                method: 'POST',
-                body: { title, ...body !== undefined ? { body } : {}, ...labels.length > 0 ? { labels } : {}, ...assignees.length > 0 ? { assignees } : {} },
+            const item = await ghApi('repos/' + String(args.repo) + '/issues', {
+                ...options(runtime, exec.signal), method: 'POST', body: pick(args, ['title', 'body', 'labels', 'assignees']),
             });
-            return { status: 'ok', repo: resolution.repo, number: issue.number ?? 0, url: issue.html_url ?? '', state: issue.state ?? 'open' };
+            if (!Number.isSafeInteger(item?.number) || item.number < 1)
+                return uncertain();
+            return { status: 'ok', repo: args.repo, number: item.number, url: item.html_url, state: item.state, ignored: ignoredAssignments(args, item) };
         },
     };
 }
-/**
- * `gh_issue_update` — edit an issue, its labels/assignees, or add a comment.
- * @param runtime - plugin runtime.
- * @returns the tool definition.
- */
 export function issueUpdateTool(runtime) {
     return {
-        name: 'gh_issue_update',
-        description: 'Update an issue: title, body, state, labels, assignees, or add a comment.',
-        parameters: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-                repo: { type: 'string', description: 'Repository as `owner/repo` (defaults to the workspace remote).' },
-                number: { type: 'integer', description: 'Issue number.' },
-                title: { type: 'string', description: 'New title.' },
-                body: { type: 'string', description: 'New body.' },
-                state: { type: 'string', enum: ['open', 'closed'], description: 'New state.' },
-                addLabels: { type: 'array', items: { type: 'string' }, description: 'Labels to add.' },
-                removeLabels: { type: 'array', items: { type: 'string' }, description: 'Labels to remove.' },
-                assignees: { type: 'array', items: { type: 'string' }, description: 'Assignees to set.' },
-                comment: { type: 'string', description: 'Comment to add after the update.' },
-            },
-            required: ['number'],
-        },
+        name: 'bgh_issue_update',
+        description: 'Edit, close or reopen an issue. Add/remove labels, replace assignees ([] clears them), or add a comment.',
+        parameters: parameters({
+            repo: repoField, number: numberField, title: textField, body: textField, state: stateField,
+            addLabels: listField, removeLabels: listField, assignees: listField, comment: textField, expectedUpdatedAt: expectedEdit,
+        }, ['number']),
         output: OUTPUT,
         timeoutMs: 60_000,
         async execute(args, exec) {
-            const auth = await requireAuth(runtime, exec);
-            if (!auth.ok)
-                return auth.error;
-            const resolution = await resolveRepo(runtime, exec, args.repo);
-            if (!resolution.ok)
-                return resolution.error;
-            const number = optionalInt(args, 'number', 0, 1_000_000);
-            if (number <= 0)
-                return err('bad-args', '`number` is required');
-            const opts = { token: auth.auth.token, host: auth.auth.host, signal: exec.signal };
-            const patch = {};
-            const title = optionalString(args, 'title');
-            if (title !== undefined)
-                patch.title = title;
-            const body = optionalString(args, 'body');
-            if (body !== undefined)
-                patch.body = body;
-            const state = optionalString(args, 'state');
-            if (state !== undefined)
-                patch.state = state;
-            if (Object.keys(patch).length > 0)
-                await ghApi(`repos/${resolution.repo}/issues/${number}`, { ...opts, method: 'PATCH', body: patch });
-            const addLabels = Array.isArray(args.addLabels) ? args.addLabels.filter((item) => typeof item === 'string') : [];
-            if (addLabels.length > 0)
-                await ghApi(`repos/${resolution.repo}/issues/${number}/labels`, { ...opts, method: 'POST', body: { labels: addLabels } });
-            const removeLabels = Array.isArray(args.removeLabels) ? args.removeLabels.filter((item) => typeof item === 'string') : [];
-            for (const label of removeLabels) {
-                await ghApi(`repos/${resolution.repo}/issues/${number}/labels/${encodeURIComponent(label)}`, { ...opts, method: 'DELETE' }).catch(() => undefined);
+            const { repo, number } = args;
+            const opts = options(runtime, exec.signal);
+            const path = 'repos/' + String(repo) + '/issues/' + String(number);
+            if (await staleEdit(args, path, opts))
+                return err('conflict', 'The issue changed after approval. Inspect it before editing.');
+            const patch = pick(args, ['title', 'body', 'state', 'assignees']);
+            const ignored = [];
+            if (Object.keys(patch).length) {
+                const item = await ghApi(path, { ...opts, method: 'PATCH', body: patch });
+                if (item?.number !== number)
+                    return uncertain();
+                ignored.push(...ignoredAssignments(args, item));
             }
-            const assignees = Array.isArray(args.assignees) ? args.assignees.filter((item) => typeof item === 'string') : [];
-            if (assignees.length > 0)
-                await ghApi(`repos/${resolution.repo}/issues/${number}/assignees`, { ...opts, method: 'POST', body: { assignees } });
-            const comment = optionalString(args, 'comment');
-            let commentId = 0;
-            if (comment !== undefined) {
-                const created = await ghApi(`repos/${resolution.repo}/issues/${number}/comments`, { ...opts, method: 'POST', body: { body: comment } });
-                commentId = created.id ?? 0;
+            if (args.addLabels)
+                await ghApi(path + '/labels', { ...opts, method: 'POST', body: { labels: args.addLabels } });
+            for (const label of (args.removeLabels ?? [])) {
+                await ghApi(path + '/labels/' + encodeURIComponent(label), { ...opts, method: 'DELETE' });
             }
-            const updated = await ghApi(`repos/${resolution.repo}/issues/${number}`, opts);
+            const comment = args.comment
+                ? await ghApi(path + '/comments', { ...opts, method: 'POST', body: { body: args.comment } })
+                : null;
+            if (args.comment && !comment?.id)
+                return uncertain();
             return {
-                status: 'ok',
-                repo: resolution.repo,
-                number: updated.number ?? number,
-                title: updated.title ?? '',
-                state: updated.state ?? '',
-                url: updated.html_url ?? '',
-                ...commentId > 0 ? { commentId } : {},
+                status: 'ok', repo, number, ignored, commentId: comment?.id,
+                url: comment?.html_url ?? webBase(opts.host) + '/' + String(repo) + '/issues/' + String(number),
+                changed: Object.keys(pick(args, ['title', 'body', 'state', 'assignees', 'addLabels', 'removeLabels', 'comment'])).filter(key => !ignored.includes(key)),
             };
         },
     };
