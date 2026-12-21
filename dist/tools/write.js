@@ -165,9 +165,14 @@ export function checksTool(runtime) {
                     if (!Array.isArray(checks) || (result.code !== 0 && (![1, 8].includes(result.code) || !checks.length)))
                         throw ghFailure(result);
                 }
-                const counts = { total: checks.length, pass: 0, fail: 0, pending: 0, skipped: 0 };
+                const counts = { total: checks.length, pass: 0, fail: 0, pending: 0, skipped: 0, neutral: 0 };
                 for (const check of checks) {
-                    if (check.bucket === 'pass')
+                    const state = check.state?.toUpperCase();
+                    if (state === 'NEUTRAL')
+                        counts.neutral++;
+                    else if (state === 'SKIPPED')
+                        counts.skipped++;
+                    else if (check.bucket === 'pass')
                         counts.pass++;
                     else if (check.bucket === 'fail' || check.bucket === 'cancel')
                         counts.fail++;
@@ -176,7 +181,9 @@ export function checksTool(runtime) {
                     else
                         counts.pending++;
                 }
-                return { status: 'ok', repo, number, counts, checks };
+                const page = pagination(args);
+                const rows = page.slice(checks);
+                return { status: 'ok', repo, number, counts, ...page.meta(rows.length, counts.total), checks: rows };
             }
             const page = pagination(args);
             const prefix = 'repos/' + repo + '/commits/' + encodeURIComponent(ref) + '/';

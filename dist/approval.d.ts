@@ -1,4 +1,3 @@
-/** Native DSH write policy and preflight. Reads pass through the host policy unchanged. */
 import type { ResolvedConfig } from './config.js';
 import { type ToolRuntime } from './tools/shared.js';
 import type { ToolDefinitionLike, ToolExecutionLike } from './types.js';

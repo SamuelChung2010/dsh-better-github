@@ -3,7 +3,7 @@ import { ghApi, isLogin, isRepository, redact } from '../gh.js'
 import type { GhOptions } from '../gh.js'
 import type { ToolDefinitionLike } from '../types.js'
 import {
-  OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters,
+  OUTPUT, cap, encodedLength, encodedSlice, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters,
   repoField, resolveRepo, requireAuth, type ToolRuntime,
 } from './shared.js'
 
@@ -129,10 +129,11 @@ interface ContentEntry {
 export function fileTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
     name: 'bgh_file',
-    description: 'Read UTF-8 text at a ref or list a repository directory. For long files continue from startLine (1-based).',
+    description: 'List a directory by page or read UTF-8 text at a ref. Resume with nextLine as startLine and any nextColumn as startColumn (both 1-based).',
     parameters: parameters({
       repo: repoField, path: { type: 'string', description: 'Relative path, empty for repository root.' },
       ref: { type: 'string' }, startLine: { type: 'integer' }, endLine: { type: 'integer' },
+      startColumn: { type: 'integer', description: 'UTF-16 column for an exceptionally long first line.' }, ...pageFields,
     }),
     output: OUTPUT,
     timeoutMs: 60_000,
@@ -141,6 +142,7 @@ export function fileTool(runtime: ToolRuntime): ToolDefinitionLike {
       if (path && !isRepoPath(path)) return err('bad-args', 'Use a repository-relative file path.')
       const start = optionalInt(args, 'startLine', 1, Number.MAX_SAFE_INTEGER)
       const end = optionalInt(args, 'endLine', Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)
+      const column = optionalInt(args, 'startColumn', 1, Number.MAX_SAFE_INTEGER)
       if (end < start) return err('bad-args', 'endLine must be greater than or equal to startLine.')
       const auth = await requireAuth(runtime, exec)
       if (!auth.ok) return auth.error
@@ -152,8 +154,10 @@ export function fileTool(runtime: ToolRuntime): ToolDefinitionLike {
         { host: auth.auth.host, signal: exec.signal, timeoutMs: runtime.config.commandTimeoutMs })
       const result = { status: 'ok', repo: resolution.repo, path: path || '/' }
       if (Array.isArray(data)) {
-        const entries = data.map(({ name, path, type, size, sha }) => ({ name, path, type, size, sha }))
-        return { ...result, kind: 'directory', entries, truncated: data.length >= 1000 }
+        const page = pagination(args)
+        const entries = page.slice(data)
+          .map(({ name, path, type, size, sha }) => ({ name, path, type, size, sha }))
+        return { ...result, kind: 'directory', entries, ...page.meta(entries.length, data.length), truncated: data.length >= 1000 }
       }
       const item = { ...result, sha: data.sha, size: data.size }
       // GitHub can return signed download URLs for private files. Never put those in context.
@@ -164,19 +168,33 @@ export function fileTool(runtime: ToolRuntime): ToolDefinitionLike {
       const buffer = Buffer.from(data.content, 'base64')
       if (buffer.includes(0)) return { ...item, kind: 'binary' }
       const lines = redact(buffer.toString('utf8')).split('\n')
-      const budget = Math.max(1, runtime.config.maxReadChars - 500)
-      let next = start, length = 0
+      const first = lines[start - 1]
+      if (first === undefined || column > first.length + 1 || /[\uDC00-\uDFFF]/u.test(first[column - 1] ?? '')) {
+        return err('bad-args', 'The requested starting line or column is outside the file or splits a Unicode character.')
+      }
+      const info = { ...item, kind: 'file', startLine: start, startColumn: column, totalLines: lines.length }
+      // Reserve the largest possible cursor before counting escaped text and '\n' separators.
+      const overhead = JSON.stringify({
+        ...info, content: '', truncated: false, nextLine: lines.length, nextColumn: first.length + 1,
+      }).length
+      let remaining = runtime.config.maxReadChars - overhead
+      let next = start
       const parts: string[] = []
       while (next <= Math.min(end, lines.length)) {
-        const line = lines[next - 1]!
-        if (length + line.length > budget && parts.length) break
-        parts.push(cap(line, budget))
-        length += line.length + 1
+        const line = next === start ? first.slice(column - 1) : lines[next - 1]!
+        const cost = encodedLength(line) + (parts.length ? 2 : 0)
+        if (cost > remaining) {
+          if (parts.length) break
+          const content = encodedSlice(line, remaining)
+          if (!content) return err('output-limit', 'Increase maxReadChars to fit the file metadata and at least one character.')
+          return { ...info, content, truncated: true, nextLine: start, nextColumn: column + content.length }
+        }
+        parts.push(line)
+        remaining -= cost
         next++
       }
       return {
-        ...item, kind: 'file', startLine: start, totalLines: lines.length, content: parts.join('\n'),
-        truncated: length > budget + 1 || next <= lines.length,
+        ...info, content: parts.join('\n'), truncated: next <= lines.length,
         ...next <= lines.length ? { nextLine: next } : {},
       }
     },
@@ -308,7 +326,9 @@ export function commitTool(runtime: ToolRuntime): ToolDefinitionLike {
       const baseUrl = 'repos/' + resolution.repo
       const result = { status: 'ok', action, repo: resolution.repo }
       let remaining = runtime.config.maxDiffChars
+      let diffTruncated = false
       const files = (items: Commit['files']) => (items ?? []).map(file => {
+        if (args.includePatch && file.patch && file.patch.length > remaining) diffTruncated = true
         const part = args.includePatch && file.patch && remaining > 0 ? cap(file.patch, remaining) : undefined
         if (part) remaining -= part.length
         return { path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, patch: part }
@@ -321,7 +341,7 @@ export function commitTool(runtime: ToolRuntime): ToolDefinitionLike {
         }>(baseUrl + '/compare/' + encodeURIComponent(base) + '...' + encodeURIComponent(head) + '?' + page.query, opts)
         return {
           ...result, base, head, comparison: data.status, aheadBy: data.ahead_by, behindBy: data.behind_by, totalCommits: data.total_commits,
-          ...page.meta(data.commits.length, data.total_commits), commits: data.commits.map(summary), files: files(data.files),
+          ...page.meta(data.commits.length, data.total_commits), commits: data.commits.map(summary), files: files(data.files), diffTruncated,
         }
       }
       if (action === 'list') {
@@ -336,7 +356,7 @@ export function commitTool(runtime: ToolRuntime): ToolDefinitionLike {
       const item = await ghApi<Commit>(baseUrl + '/commits/' + encodeURIComponent(sha) + '?' + page.query, opts)
       return {
         ...result, ...summary(item), message: item.commit.message, stats: item.stats,
-        ...page.meta(item.files?.length ?? 0), files: files(item.files), diffTruncated: remaining < 0,
+        ...page.meta(item.files?.length ?? 0), files: files(item.files), diffTruncated,
       }
     },
   }

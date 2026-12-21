@@ -8,7 +8,10 @@ import { mockGh, signedIn } from './mock-gh.mjs'
 
 export const repo = 'octo-lab/harbor'
 export const sha = 'a'.repeat(40)
-export const pr = { number: 131, state: 'open', head: { sha, ref: 'feature' }, base: { ref: 'main' }, node_id: 'PR_131' }
+export const pr = {
+  number: 131, state: 'open', head: { sha, ref: 'feature' },
+  base: { ref: 'main', repo: { full_name: repo } }, node_id: 'PR_131',
+}
 export const response = value => ({ stdout: JSON.stringify(value) })
 
 /** Capture DSH's pre-execute waterfall and isolate every gh subprocess in this test. */

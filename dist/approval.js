@@ -1,3 +1,6 @@
+/** Native DSH write policy and preflight. Reads pass through the host policy unchanged. */
+import { isUtf8 } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { GhError, redact } from './gh.js';
 import { InvalidWrite, prepareWrite } from './tools/prepare.js';
 import { cap, invalidArguments, withLifetime } from './tools/shared.js';
@@ -48,6 +51,20 @@ function preview(value) {
     const content = JSON.stringify(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
     return cap(redact(content), 900);
 }
+const MAX_PREVIEW = 5_000;
+/** Show the entire path, exact decoded size and a short fingerprint even for binary changes. */
+function filePreview(file, zh) {
+    const path = JSON.stringify(file.path);
+    if (file.delete === true)
+        return (zh ? '删除 ' : 'delete ') + path;
+    const encoding = file.encoding === 'base64' ? 'base64' : 'utf-8';
+    const bytes = Buffer.from(String(file.content ?? ''), encoding);
+    const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    const excerpt = isUtf8(bytes) && !bytes.includes(0)
+        ? preview(cap(redact(bytes.toString('utf8')), 120))
+        : (zh ? '二进制前缀 ' : 'hex prefix ') + bytes.subarray(0, 16).toString('hex');
+    return (zh ? '写入 ' : 'write ') + path + ' (' + encoding + ', ' + bytes.length + ' B, SHA-256 ' + digest + ') ' + excerpt;
+}
 /** Keep the action, identity, target, branch and risky flags before any untrusted text. */
 export function approvalReason(tool, args, locale = 'en') {
     const zh = locale === 'zh';
@@ -70,17 +87,18 @@ export function approvalReason(tool, args, locale = 'en') {
         parts.push(String(args.head) + ' → ' + String(args.base));
     else if (args.base)
         parts.push((zh ? '目标分支 ' : 'base ') + String(args.base));
-    if (tool === 'bgh_pr_merge')
+    if (tool === 'bgh_pr_merge') {
         parts.push(String(args.method ?? 'squash'));
+        parts.push(zh ? '未请求删除源分支，仓库设置仍可能自动删除' : 'No branch deletion requested. Repository settings may auto-delete the source branch.');
+    }
     if (Array.isArray(args.files)) {
         const files = [...args.files];
         const deletions = files.filter(file => file.delete === true).length;
         parts.push(zh ? files.length + ' 个文件，删除 ' + deletions + ' 个' : files.length + ' files, ' + deletions + ' deleted');
         // Put every deletion before upserts so it is visible even in a clipped card.
         files.sort((a, b) => Number(b.delete === true) - Number(a.delete === true));
-        for (const file of files) {
-            parts.push((file.delete ? (zh ? '删除 ' : 'delete ') : (zh ? '写入 ' : 'write ')) + preview(file.path));
-        }
+        for (const file of files)
+            parts.push(filePreview(file, zh));
     }
     for (const [key, label] of Object.entries(fields)) {
         if (args[key] !== undefined)
@@ -89,10 +107,11 @@ export function approvalReason(tool, args, locale = 'en') {
     if (Array.isArray(args.comments)) {
         parts.push(String(args.comments.length) + (zh ? ' 条行内评论' : ' inline comments'));
         for (const note of args.comments) {
-            parts.push(preview(note.path) + ':' + String(note.line) + ' ' + String(note.side ?? 'RIGHT') + ' ' + preview(note.body));
+            const range = note.startLine && note.startLine !== note.line ? String(note.startLine) + '-' + String(note.line) : String(note.line);
+            parts.push(JSON.stringify(note.path) + ':' + range + ' ' + String(note.side ?? 'RIGHT') + ' ' + preview(note.body));
         }
     }
-    return cap(redact(parts.join(' · ')), 5_000);
+    return redact(parts.join(' · '));
 }
 /**
  * DSH 0.3.0-rc.4 prepares and dispatches the very same execution and frozen JSON.
@@ -136,6 +155,9 @@ export function registerApprovalGate(ctx, runtime, tools) {
             const identity = '@' + status.login + ' · ' + runtime.config.host + ' · ';
             const en = identity + approvalReason(exec.name, target);
             const zh = identity + approvalReason(exec.name, target, 'zh');
+            if (Math.max(en.length, zh.length) > MAX_PREVIEW) {
+                return { kind: 'deny', reason: 'The full approval preview is too long. Split the changes into smaller requests.' };
+            }
             pending.set(exec, { args: exec.arguments, target, name: exec.name, login: status.login, runtime, lifecycle: lifecycle.signal });
             return { kind: 'ask', reason: en, displayReason: { en, zh } };
         }

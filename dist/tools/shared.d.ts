@@ -42,8 +42,15 @@ export declare const OUTPUT: {
 };
 export declare function err(code: string, message: string, guidance?: string): ToolErrorValue;
 export declare function cap(value: string, max: number): string;
-/** Enforce a total response budget while preserving keys and complete array entries.
- * DSH rejects undefined and any other value that cannot round-trip through JSON.
+/** JSON string length excluding the two quotation marks in the model's output. */
+export declare function encodedLength(text: string): number;
+/** Largest prefix (or log tail) within the serialized budget, without splitting a surrogate pair. */
+export declare function encodedSlice(text: string, budget: number, tail?: boolean): string;
+/**
+ * Keep every row and continuation token. Share the remaining budget across expandable
+ * text, preserving short comments before long descriptions. If identifiers and
+ * metadata alone cannot fit, ask for a smaller page instead of skipping entries.
+ * File content has its own line/column cursor and must never be clipped here.
  */
 export declare function boundedResult(raw: unknown, max: number): unknown;
 export interface ToolRuntime {
@@ -100,6 +107,7 @@ export declare function pagination(args: Record<string, unknown>): {
     page: number;
     limit: number;
     query: string;
+    slice<T>(items: T[]): T[];
     meta(count: number, total?: number): {
         nextPage?: number | undefined;
         count: number;

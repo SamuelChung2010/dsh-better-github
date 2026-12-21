@@ -36,70 +36,83 @@ export function cap(value: string, max: number): string {
   return value.slice(0, /[\uD800-\uDBFF]/u.test(value[end - 1] ?? '') ? end - 1 : end) + '… (truncated)'
 }
 
-/** Enforce a total response budget while preserving keys and complete array entries.
- * DSH rejects undefined and any other value that cannot round-trip through JSON.
+/** JSON string length excluding the two quotation marks in the model's output. */
+export function encodedLength(text: string): number {
+  return JSON.stringify(text).length - 2
+}
+
+/** Largest prefix (or log tail) within the serialized budget, without splitting a surrogate pair. */
+export function encodedSlice(text: string, budget: number, tail = false): string {
+  const slice = (length: number): string => {
+    const at = tail ? text.length - length : length
+    const split = /[\uD800-\uDBFF]/u.test(text[at - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[at] ?? '')
+    return tail ? text.slice(split ? at + 1 : at) : text.slice(0, split ? at - 1 : at)
+  }
+  let low = 0, high = Math.min(text.length, budget) + 1
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2)
+    if (encodedLength(slice(mid)) <= budget) low = mid
+    else high = mid
+  }
+  return slice(low)
+}
+
+const excerpts = new Set(['body', 'message', 'description', 'patch', 'diff', 'log'])
+
+/**
+ * Keep every row and continuation token. Share the remaining budget across expandable
+ * text, preserving short comments before long descriptions. If identifiers and
+ * metadata alone cannot fit, ask for a smaller page instead of skipping entries.
+ * File content has its own line/column cursor and must never be clipped here.
  */
 export function boundedResult(raw: unknown, max: number): unknown {
   const json = JSON.stringify(raw, (_key, value: unknown) => typeof value === 'string' ? redact(value) : value)
   if (json === undefined) return err('invalid-response', 'The GitHub response did not include a result.')
   const value = JSON.parse(json) as Record<string, unknown>
   if (json.length <= max || value.status !== 'ok') return value
-  const result: Record<string, unknown> = { status: 'ok', truncated: true }
-  if (max >= 512) result.guidance = 'For omitted data request fewer sections, smaller pages or a narrower range.'
-  let remaining = Math.max(0, max - JSON.stringify(result).length)
-  const prefix = (input: unknown): unknown => {
-    const length = JSON.stringify(input).length
-    if (length <= remaining) {
-      remaining -= length
-      return input
-    }
-    if (typeof input === 'string' && remaining > 40) {
-      // Account for JSON escaping before cutting a string.
-      let low = 0, high = Math.min(input.length, remaining)
-      while (high - low > 1) {
-        const mid = Math.floor((high + low) / 2)
-        if (JSON.stringify(input.slice(0, mid)).length <= remaining - 16) low = mid
-        else high = mid
+
+  const fields: Array<{ parent: Record<string, unknown>; key: string; text: string; length: number }> = []
+  const marker = '… (truncated)'
+  function collect(data: unknown): void {
+    if (Array.isArray(data)) {
+      for (const item of data) collect(item)
+    } else if (data && typeof data === 'object') {
+      const parent = data as Record<string, unknown>
+      for (const [key, text] of Object.entries(parent)) {
+        if (typeof text === 'string' && text.length > marker.length && excerpts.has(key)) {
+          fields.push({ parent, key, text, length: encodedLength(text) })
+        } else if (typeof text === 'object') collect(text)
       }
-      const part = cap(input, low)
-      remaining -= JSON.stringify(part).length
-      return part
-    }
-    if (Array.isArray(input) && remaining >= 2) {
-      const list: unknown[] = []
-      remaining -= 2
-      for (const item of input) {
-        if (list.length) remaining--
-        const itemLength = JSON.stringify(item).length
-        if (itemLength > remaining && list.length) break
-        const part = prefix(item)
-        if (part === undefined) break
-        list.push(part)
-      }
-      return list
-    }
-    if (input && typeof input === 'object' && remaining >= 2) {
-      const fields: Record<string, unknown> = Object.create(null) as Record<string, unknown>
-      remaining -= 2
-      fill(input as Record<string, unknown>, fields)
-      return fields
-    }
-    return undefined
-  }
-  function fill(source: Record<string, unknown>, target: Record<string, unknown>): void {
-    // Preserve inexpensive metadata even when the first large section exhausts the budget.
-    const properties = Object.entries(source).filter(([key]) => !Object.hasOwn(target, key))
-    const small = (v: unknown) => v === null || (typeof v !== 'object' && String(v).length < 200)
-    properties.sort((a, b) => Number(small(b[1])) - Number(small(a[1])))
-    for (const [key, data] of properties) {
-      if (remaining < 5) break
-      remaining -= JSON.stringify(key).length + 2
-      const part = prefix(data)
-      if (part !== undefined) Object.defineProperty(target, key, { value: part, enumerable: true })
     }
   }
-  fill(value, result)
-  return result
+  collect(value)
+  value.truncated = true
+  let remaining = max - JSON.stringify(value).length
+  for (const field of fields) remaining += field.length
+  if (remaining < marker.length * fields.length) {
+    return err('output-limit', 'This page is too large to return without skipping entries.',
+      'Request fewer sections, a smaller limit (maxEntries for trees), or a narrower query.')
+  }
+  fields.sort((a, b) => a.length - b.length)
+  for (const [index, field] of fields.entries()) {
+    const share = Math.floor(remaining / (fields.length - index))
+    let text = field.text
+    if (field.length > share) {
+      const tail = field.key === 'log'
+      const piece = encodedSlice(text, share - marker.length, tail)
+      text = tail ? marker + piece : piece + marker
+      field.parent[field.key] = text
+      // A large amount of escaping can exhaust the serialized budget even
+      // when a diff fit the raw-text limit. Keep its specific flag accurate.
+      if (field.key === 'diff' && value.diffTruncated === false) value.diffTruncated = true
+      if (field.key === 'patch') {
+        if (value.patchesTruncated === false) value.patchesTruncated = true
+        else if (value.patchesTruncated === undefined && value.diffTruncated === false) value.diffTruncated = true
+      }
+    }
+    remaining -= encodedLength(text)
+  }
+  return value
 }
 
 export interface ToolRuntime {
@@ -202,6 +215,7 @@ export function pagination(args: Record<string, unknown>) {
   return {
     page, limit,
     query: 'per_page=' + limit + '&page=' + page,
+    slice<T>(items: T[]) { return items.slice((page - 1) * limit, page * limit) },
     meta(count: number, total?: number) {
       const more = total === undefined ? count >= limit : page * limit < total
       return { count, page, ...more ? { nextPage: page + 1 } : {} }

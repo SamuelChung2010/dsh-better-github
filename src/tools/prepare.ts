@@ -1,9 +1,10 @@
 /** Read-only checks that pin the actual target before DSH presents a write. */
-import { GhError, ghApi, ghGraphql, isLogin, redact } from '../gh.js'
+import { GhError, ghApi, isLogin, redact } from '../gh.js'
 import { isBranch, preparePush, readWorkspace } from '../git.js'
 import type { ToolExecutionLike } from '../types.js'
 import { isRepoPath, optionalString, resolveRepo, type ToolRuntime } from './shared.js'
 import { parseReviewComments } from './pulls.js'
+import { readTarget, verifyThreadTarget } from './targets.js'
 
 type Args = Record<string, unknown>
 
@@ -50,8 +51,7 @@ function validateReview(args: Args): void {
     return
   }
   check(args.threadId === undefined, 'Only thread actions accept threadId.')
-  check(args.action !== 'request-changes' || body, 'Requesting changes requires an explanation.')
-  check(args.action !== 'comment' || body || parsed.comments.length, 'Provide a review body or an inline comment.')
+  check(args.action === 'approve' || body, 'Comment and request-changes reviews need a top-level body even with inline comments.')
 }
 
 function validateWorkflow(args: Args): void {
@@ -144,31 +144,18 @@ export async function prepareWrite(runtime: ToolRuntime, exec: ToolExecutionLike
   }
 
   if (name === 'bgh_issue_update') {
-    const issue = await ghApi<{ number?: number; pull_request?: unknown; updated_at?: string; repository_url?: string }>(
-      'repos/' + repo + '/issues/' + String(args.number), opts)
-    // GitHub also accepts PR numbers on issue endpoints. Keep the permissions separate.
-    check(issue.number === args.number && !issue.pull_request, 'This target is not an issue. For a pull request, use a PR tool.')
-    check(!issue.repository_url || issue.repository_url.toLowerCase().endsWith('/repos/' + repo.toLowerCase()), 'The issue repository changed.')
+    const issue = await readTarget('issue', target, opts)
     check(args.expectedUpdatedAt === undefined || args.expectedUpdatedAt === issue.updated_at, 'Read the updated issue before editing it.')
     target.updatedAt = issue.updated_at
+    target.nodeId = issue.node_id
   }
   if (name.startsWith('bgh_pr_')) {
     if (args.threadId) {
-      // GraphQL node IDs are global. Verify the thread belongs to the named PR.
-      const data = await ghGraphql<{ node?: { pullRequest?: { number?: number; repository?: { nameWithOwner?: string } } } }>(
-        'query($id:ID!){node(id:$id){... on PullRequestReviewThread{pullRequest{number repository{nameWithOwner}}}}}',
-        { id: args.threadId }, opts)
-      const parent = data.node?.pullRequest
-      check(parent?.number === args.number && parent?.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase(),
-        'The review thread does not belong to the selected pull request.')
+      await verifyThreadTarget(target, opts)
       return target
     }
-    const pr = await ghApi<{
-      number?: number; head?: { sha?: string; ref?: string }; base?: { ref?: string; repo?: { full_name?: string } }
-      node_id?: string; state?: string; draft?: boolean; mergeable?: boolean; updated_at?: string
-    }>('repos/' + repo + '/pulls/' + String(args.number), opts)
-    check(pr.number === args.number, 'This target is not a pull request.')
-    check(!pr.base?.repo?.full_name || pr.base.repo.full_name.toLowerCase() === repo.toLowerCase(), 'The pull request repository changed.')
+    const pr = await readTarget('pr', target, opts)
+    target.nodeId = pr.node_id
     if (name === 'bgh_pr_update') {
       check(args.expectedUpdatedAt === undefined || args.expectedUpdatedAt === pr.updated_at, 'Read the updated pull request before editing it.')
       target.updatedAt = pr.updated_at
@@ -178,16 +165,13 @@ export async function prepareWrite(runtime: ToolRuntime, exec: ToolExecutionLike
       check(args.expectedHeadSha === undefined || args.expectedHeadSha === pr.head.sha, 'The reviewed commit changed. Review the latest head first.')
       target.headSha = pr.head.sha
       if (name === 'bgh_pr_merge') {
-        check(pr.state !== 'closed' && !pr.draft && pr.mergeable !== false, 'Resolve conflicts and open the PR for review before merging.')
+        check(pr.state === 'open' && !pr.merged && !pr.draft && pr.mergeable !== false, 'Resolve conflicts and open the PR for review before merging.')
         check(pr.base?.ref && isBranch(pr.base.ref), 'Could not pin the pull request base branch.')
         target.base = pr.base.ref
         if (pr.head.ref && isBranch(pr.head.ref)) target.head = pr.head.ref
       }
     }
-    if (args.draft !== undefined) {
-      check(pr.node_id, 'Could not resolve the pull request node.')
-      target.nodeId = pr.node_id
-    }
+    if (args.draft !== undefined) check(pr.node_id, 'Could not resolve the pull request node.')
   }
   return target
 }

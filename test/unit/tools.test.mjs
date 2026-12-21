@@ -135,6 +135,49 @@ test('base64 file contents are redacted after decoding, line ranges are resumabl
   assert.equal(host.reads().length, 2)
 })
 
+test('file page cursors follow the actual escaped text, without skipping backslashes, quotes or control characters', async t => {
+  const lines = Array.from({ length: 1000 }, () => '\\'.repeat(60))
+  const source = lines.join('\n')
+  const host = agentHost(t, () => response({
+    type: 'file', sha, size: Buffer.byteLength(source), encoding: 'base64', content: Buffer.from(source).toString('base64'),
+  }))
+  const read = []
+  let startLine = 1
+  do {
+    const page = await host.read('bgh_file', { repo, path: 'escaped.txt', startLine })
+    assert.equal(page.status, 'ok')
+    assert.equal(page.startLine, read.length + 1)
+    assert.ok(JSON.stringify(page).length <= 40_000)
+    assert.equal(page.nextColumn, undefined)
+    read.push(...page.content.split('\n'))
+    startLine = page.nextLine
+    if (startLine) assert.equal(startLine, read.length + 1)
+  } while (startLine)
+  assert.deepEqual(read, lines)
+})
+
+test('one oversized line can resume at an exact UTF-16 column without splitting emoji', async t => {
+  const line = '中🙂\t"\\'.repeat(500)
+  const source = line + '\nlast'
+  const host = agentHost(t, () => response({
+    type: 'file', sha, size: Buffer.byteLength(source), encoding: 'base64', content: Buffer.from(source).toString('base64'),
+  }), { maxReadChars: 512 })
+  let startLine = 1, startColumn = 1, complete = ''
+  for (let n = 0; n < 50; n++) {
+    const page = await host.read('bgh_file', { repo, path: 'one.txt', startLine, startColumn })
+    assert.equal(page.status, 'ok')
+    assert.ok(page.content.isWellFormed())
+    assert.ok(JSON.stringify(page).length <= 512)
+    complete += page.content
+    if (!page.nextLine) break
+    if (page.nextColumn) assert.equal(page.nextColumn, startColumn + page.content.length)
+    else complete += '\n'
+    startLine = page.nextLine
+    startColumn = page.nextColumn ?? 1
+  }
+  assert.equal(complete, source)
+})
+
 test('tree, commit and code search select small explicit pages', async t => {
   const host = agentHost(t, ({ path }) => {
     if (path.includes('/git/trees/')) return response({ tree: ['a', 'src/a', 'src/b', 'src/c'].map(path => ({ path, type: 'blob' })) })
@@ -172,6 +215,10 @@ test('issue and PR lists expose continuation cursors and a single typed GraphQL 
   assert.match(body.variables.q, /is:pr .*is:merged .*author:"octocat"/u)
   assert.match(body.query, /on PullRequest/u)
   assert.equal(host.reads().length, 2)
+  await host.read('bgh_pr', { action: 'list', repo, state: 'closed' })
+  assert.match(JSON.parse(host.reads()[2].input).variables.q, /is:closed is:unmerged/u)
+  await host.read('bgh_issue', { action: 'list', repo, state: 'closed' })
+  assert.doesNotMatch(JSON.parse(host.reads()[3].input).variables.q, /is:unmerged/u)
 })
 
 test('issue reads skip unnecessary comment requests and preserve the next page', async t => {
@@ -187,11 +234,32 @@ test('issue reads skip unnecessary comment requests and preserve the next page',
   assert.match(host.reads().at(-1).args[1], /comments\?per_page=1&page=2/u)
 })
 
+test('a long issue body never crowds out the comments on the first or final page', async t => {
+  const host = agentHost(t, ({ path }) => {
+    if (path.includes('/comments?')) {
+      const page = Number(new URLSearchParams(path.split('?')[1]).get('page'))
+      return response([{ id: page, body: 'comment ' + page }])
+    }
+    return response({ number: 128, title: 'Bug', body: 'x'.repeat(50_000), comments: 2 })
+  })
+  for (const page of [1, 2]) {
+    const item = await host.read('bgh_issue', { repo, number: 128, limit: 1, page })
+    assert.equal(item.truncated, true)
+    assert.equal(item.count, 1)
+    assert.equal(item.comments.length, item.count)
+    assert.equal(item.comments[0].body, 'comment ' + page)
+    assert.equal(item.nextPage, page === 1 ? 2 : undefined)
+    assert.match(item.issue.body, /truncated/u)
+    assert.ok(JSON.stringify(item).length <= 40_000)
+  }
+})
+
 test('PR details only expand requested sections, supply typed thread numbers and count failures correctly', async t => {
   const host = agentHost(t, ({ args, path }) => {
     if (args[0] === 'pr' && path === 'view') return response({
       number: 131, changedFiles: 2, statusCheckRollup: [
         { status: 'COMPLETED', conclusion: 'FAILURE' }, { status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'QUEUED' },
+        { status: 'COMPLETED', conclusion: 'SKIPPED' }, { status: 'COMPLETED', conclusion: 'NEUTRAL' },
       ],
     })
     if (path.includes('/files?')) return response([{ filename: 'a.txt', patch: 'hidden' }])
@@ -202,7 +270,7 @@ test('PR details only expand requested sections, supply typed thread numbers and
   }, { maxDiffChars: 8 })
   const one = await host.read('bgh_pr', { repo, number: 131 })
   assert.equal(host.reads().length, 1)
-  assert.deepEqual(one.pullRequest.checks, { total: 3, success: 1, failure: 1, pending: 1 })
+  assert.deepEqual(one.pullRequest.checks, { total: 5, success: 1, failure: 1, pending: 1, skipped: 1, neutral: 1 })
   const details = await host.read('bgh_pr', { repo, number: 131, include: ['threads', 'files', 'diff'], limit: 1 })
   assert.equal(details.files[0].patch, undefined)
   assert.equal(details.diffTruncated, true)
@@ -211,6 +279,35 @@ test('PR details only expand requested sections, supply typed thread numbers and
   const graphql = JSON.parse(host.reads().at(-1).input)
   assert.equal(graphql.variables.number, 131)
   assert.equal(graphql.query.split('{').length, graphql.query.split('}').length)
+  const checks = await host.read('bgh_pr', { repo, number: 131, include: ['checks'], limit: 2, page: 2 })
+  assert.equal(checks.pullRequest.checks.total, 5)
+  assert.deepEqual(checks.checks.map(check => check.state), ['QUEUED', 'SKIPPED'])
+  assert.deepEqual(checks.continueSections, ['checks'])
+  assert.equal(checks.nextPage, 3)
+})
+
+test('PR, commit and compare report omitted patches even if the first patch exactly fills the budget', async t => {
+  const files = [{ filename: 'a', patch: '12345678' }, { filename: 'b', patch: 'abc' }]
+  const host = agentHost(t, ({ path }) => {
+    if (path === 'view') return response({ number: 131, changedFiles: 2 })
+    if (path.includes('/files?')) return response(files)
+    return response({ sha, commit: { message: 'fix' }, files, commits: [], total_commits: 0 })
+  }, { maxDiffChars: 8 })
+  const detail = await host.read('bgh_pr', { repo, number: 131, include: ['patches'] })
+  assert.equal(detail.patchesTruncated, true)
+  for (const args of [{ sha }, { action: 'compare', base: 'main', head: 'feature' }]) {
+    const commit = await host.read('bgh_commit', { repo, includePatch: true, ...args })
+    assert.equal(commit.diffTruncated, true)
+    assert.deepEqual(commit.files, detail.files)
+    assert.equal(commit.files[0].patch, files[0].patch)
+    assert.equal(commit.files[1].patch, undefined)
+  }
+  const escaped = boundedResult({
+    status: 'ok', diffTruncated: false, diff: '\n'.repeat(100), patchesTruncated: false, files: [{ patch: '\n'.repeat(100) }],
+  }, 200)
+  assert.equal(escaped.diffTruncated, true)
+  assert.equal(escaped.patchesTruncated, true)
+  assert.ok(JSON.stringify(escaped).length <= 200)
 })
 
 test('REST fallback denies arbitrary methods, flags, remote URLs, traversal, secrets and automatic pagination', async t => {
@@ -237,6 +334,18 @@ test('report real CI failures and pending states, but never turn access failures
   assert.equal((await host.read('bgh_checks', { repo, number: 131 })).counts.fail, 1)
   response = { code: 8, stdout: JSON.stringify([{ name: 'CI', state: 'PENDING', bucket: 'pending' }]) }
   assert.equal((await host.read('bgh_checks', { repo, number: 131 })).counts.pending, 1)
+  response = { code: 0, stdout: JSON.stringify([
+    { name: 'CI', state: 'SUCCESS', bucket: 'pass' },
+    { name: 'Docs', state: 'NEUTRAL', bucket: 'pass' },
+    { name: 'Optional', state: 'SKIPPED', bucket: 'pass' },
+  ]) }
+  assert.deepEqual((await host.read('bgh_checks', { repo, number: 131 })).counts,
+    { total: 3, pass: 1, fail: 0, pending: 0, skipped: 1, neutral: 1 })
+  const second = await host.read('bgh_checks', { repo, number: 131, page: 2, limit: 1 })
+  assert.equal(second.counts.total, 3)
+  assert.equal(second.count, 1)
+  assert.equal(second.checks[0].state, 'NEUTRAL')
+  assert.equal(second.nextPage, 3)
   response = { code: 1, stderr: 'HTTP 403 fixture diagnostic' }
   for (const [name, args] of [
     ['bgh_checks', { repo, number: 131 }], ['bgh_workflow', { repo, action: 'logs', runId: 1 }],
@@ -247,16 +356,20 @@ test('report real CI failures and pending states, but never turn access failures
   }
 })
 
-test('bounded outputs retain parseable status, pagination and explicit truncation across long escaped values', () => {
-  const items = Array.from({ length: 100 }, (_, index) => ({ id: index, body: '“🙂”\n'.repeat(50) }))
+test('bounded outputs keep every row and cursor, or explicitly request a smaller page when identifiers cannot fit', () => {
+  const items = Array.from({ length: 12 }, (_, index) => ({ id: index, body: '“🙂”\n'.repeat(50) }))
   const data = boundedResult({ status: 'ok', repo, items, optional: undefined, nextPage: 3 }, 1024)
   assert.equal(data.status, 'ok')
   assert.equal(data.truncated, true)
   assert.equal(data.nextPage, 3)
   assert.equal(data.repo, repo)
-  assert.ok(data.items.length > 0 && data.items.length < items.length)
+  assert.equal(data.items.length, items.length)
+  assert.ok(data.items.every((item, index) => item.id === index && item.body.isWellFormed() && item.body.includes('truncated')))
   assert.ok(JSON.stringify(data).length <= 1024)
   assert.equal(Object.hasOwn(data, 'optional'), false)
+  const excessive = boundedResult({ status: 'ok', items: [...items, ...items, ...items], nextPage: 3 }, 512)
+  assert.equal(excessive.code, 'output-limit')
+  assert.equal(excessive.nextPage, undefined)
 })
 
 test('workflow log reads use failed step selection and strip credential shapes', async t => {

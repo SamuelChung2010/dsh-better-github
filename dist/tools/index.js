@@ -47,8 +47,11 @@ function guarded(runtime, tool) {
                 }
                 call.signal.throwIfAborted();
                 const raw = await tool.execute(validated, call);
-                const wantsDiff = tool.name === 'bgh_pr' && Array.isArray(args.include) && args.include.includes('diff');
-                const budget = runtime.config.maxReadChars + (wantsDiff ? runtime.config.maxDiffChars : 0);
+                const wantsDiff = (tool.name === 'bgh_pr' && Array.isArray(args.include)
+                    && (args.include.includes('diff') || args.include.includes('patches')))
+                    || (tool.name === 'bgh_commit' && args.includePatch === true);
+                // A tiny read limit must never turn a successful mutation receipt into a retryable error.
+                const budget = write ? 128_000 : runtime.config.maxReadChars + (wantsDiff ? runtime.config.maxDiffChars : 0);
                 return boundedResult(raw, budget);
             }
             catch (error) {

@@ -146,12 +146,16 @@ test('a merge pins the reviewed head and base, rejects source deletion and never
   const noDelete = host.execution('bgh_pr_merge', { ...merge, deleteBranch: true })
   assert.equal((await host.ask(noDelete)).kind, 'deny')
   assert.equal((await host.ask(host.execution('bgh_pr_merge', { ...merge, expectedHeadSha: 'b'.repeat(40) }))).kind, 'deny')
-  for (const change of [{ head: { sha: 'b'.repeat(40) } }, { base: { ref: 'production' } }]) {
+  for (const change of [
+    { head: { sha: 'b'.repeat(40) } }, { base: { ...pr.base, ref: 'production' } }, { state: 'closed' },
+    { draft: true }, { mergeable: false }, { merged: true },
+  ]) {
     const exec = host.execution('bgh_pr_merge', merge)
     const decision = await host.ask(exec)
     assert.equal(decision.kind, 'ask')
     assert.ok(decision.reason.includes(sha))
     assert.match(decision.reason, /#131.*feature → main.*rebase/u)
+    assert.match(decision.displayReason.zh, /仓库设置仍可能自动删除/u)
     current = { ...pr, ...change }
     assert.equal((await host.run(exec)).code, 'conflict')
     current = pr
@@ -159,7 +163,9 @@ test('a merge pins the reviewed head and base, rejects source deletion and never
   assert.equal(host.writes().length, 0)
   const merged = await host.approved('bgh_pr_merge', merge)
   assert.equal(merged.merged, true)
-  assert.equal(merged.branchDeleted, false)
+  assert.equal(merged.branchDeletionRequested, false)
+  assert.equal(Object.hasOwn(merged, 'branchDeleted'), false)
+  assert.match(merged.branchPolicy, /may automatically delete/u)
   assert.equal(host.writes().length, 1)
   assert.deepEqual(JSON.parse(host.writes()[0].input), { merge_method: 'rebase', sha })
 })
@@ -172,14 +178,54 @@ test('global GraphQL thread ids must resolve to the approved repository and pull
   assert.match(JSON.parse(host.reads()[0].input).query, /^query/u)
 })
 
-test('previews identify file deletions and force leases and redact token-shaped text', () => {
+test('previews identify file deletions, encoding, size, fingerprints and force leases and redact token-shaped text', () => {
   const files = approvalReason('bgh_push_files', {
-    repo, branch: 'feature', files: [{ path: 'gone.txt', delete: true }, { path: 'new.txt', content: 'sensitive' }],
+    repo, branch: 'feature', files: [
+      { path: 'binary.dat', encoding: 'base64', content: Buffer.from([0, 1, 2, 3]).toString('base64') },
+      { path: 'gone.txt', delete: true }, { path: 'new.txt', content: '测试' },
+    ],
   })
   assert.match(files, /feature.*delete "gone.txt".*write "new.txt"/u)
-  assert.equal(files.includes('sensitive'), false)
+  assert.match(files, /"binary.dat" \(base64, 4 B, SHA-256 [a-f0-9]{16}\) hex prefix 00010203/u)
+  assert.match(files, /"new.txt" \(utf-8, 6 B, SHA-256 [a-f0-9]{16}\) "测试"/u)
   assert.match(approvalReason('bgh_git_push', { repo, remote: 'alt', branch: 'feature', force: true, lease: sha }), /force-with-lease a{40}.*alt\/feature/u)
   assert.doesNotMatch(approvalReason('bgh_issue_create', { repo, title: 'ghp_' + 'X'.repeat(36) }), /ghp_/u)
+})
+
+test('oversized file previews must be split rather than silently losing deletion paths', async t => {
+  const host = agentHost(t, () => response({ object: { sha } }))
+  const files = Array.from({ length: 25 }, (_, i) => ({ path: 'src/' + String(i) + '-' + 'x'.repeat(210), delete: true }))
+  const request = { repo, branch: 'feature', message: 'Cleanup', files }
+  const exec = host.execution('bgh_push_files', request)
+  const denied = await host.ask(exec)
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /Split/u)
+  assert.equal((await host.run(exec)).code, 'approval-required')
+  const smaller = files.slice(0, 12)
+  const decision = await host.ask(host.execution('bgh_push_files', { ...request, files: smaller }))
+  assert.equal(decision.kind, 'ask')
+  for (const file of smaller) {
+    assert.ok(decision.reason.includes(file.path))
+    assert.ok(decision.displayReason.zh.includes(file.path))
+  }
+  assert.equal(host.writes().length, 0)
+})
+
+test('inline reviews require a top-level comment and show the complete line range', async t => {
+  const host = agentHost(t, () => response(pr))
+  const comments = [{ path: 'src/feature.ts', line: 15, startLine: 11, side: 'LEFT', body: 'Use a guard.' }]
+  for (const action of ['comment', 'request-changes']) {
+    const input = { repo, number: 131, action, comments }
+    const review = host.execution('bgh_pr_review', input)
+    const denied = await host.ask(review)
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /top-level body/u)
+    const allowed = await host.ask(host.execution('bgh_pr_review', { ...input, body: 'One finding.' }))
+    assert.equal(allowed.kind, 'ask')
+    assert.match(allowed.reason, /"src\/feature\.ts":11-15 LEFT/u)
+    assert.match(allowed.displayReason.zh, /11-15 LEFT/u)
+  }
+  assert.equal(host.writes().length, 0)
 })
 
 test('invalid paths, contradictory changes and embedded credentials fail before a remote mutation', async t => {

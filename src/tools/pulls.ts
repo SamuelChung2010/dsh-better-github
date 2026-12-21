@@ -1,6 +1,7 @@
 /** Issue and pull-request tools. Inputs to writes already include their approved targets. */
 import { ghApi, ghFailure, ghGraphql, ghJson, runGh, webBase, type GhOptions } from '../gh.js'
 import type { ToolDefinitionLike, ToolErrorValue } from '../types.js'
+import { readTarget, verifyThreadTarget } from './targets.js'
 import {
   OUTPUT, cap, err, isRepoPath, optionalInt, optionalString, pageFields, pagination, parameters,
   repoField, resolveRepo, requireAuth, type ToolRuntime,
@@ -61,10 +62,12 @@ interface PrView {
 /** Normalize a PR snapshot for the model. */
 function snapshot(pr: PrView) {
   const rollup = pr.statusCheckRollup ?? []
-  const counts = { total: rollup.length, success: 0, failure: 0, pending: 0 }
+  const counts = { total: rollup.length, success: 0, failure: 0, pending: 0, skipped: 0, neutral: 0 }
   for (const check of rollup) {
     const state = (check.conclusion || check.state || check.status || '').toUpperCase()
-    if (state === 'SUCCESS' || state === 'PASS' || state === 'NEUTRAL' || state === 'SKIPPED') counts.success += 1
+    if (state === 'SUCCESS' || state === 'PASS') counts.success += 1
+    else if (state === 'SKIPPED') counts.skipped += 1
+    else if (state === 'NEUTRAL') counts.neutral += 1
     else if (state === 'FAILURE' || state === 'FAIL' || state === 'ERROR' || state === 'CANCELLED' || state === 'TIMED_OUT' || state === 'ACTION_REQUIRED' || state === 'STARTUP_FAILURE') counts.failure += 1
     else counts.pending += 1
   }
@@ -119,6 +122,7 @@ async function listItems(kind: 'issue' | 'pr', repo: string, args: Args, opts: G
   const state = args.state ?? 'open'
   const filters = ['repo:' + repo, 'is:' + kind, 'sort:' + String(args.sort ?? 'updated-desc')]
   if (state !== 'all') filters.push('is:' + String(state))
+  if (kind === 'pr' && state === 'closed') filters.push('is:unmerged')
   for (const key of ['author', 'assignee', 'label', 'base']) {
     const value = optionalString(args, key)
     if (value) filters.push(key + ':' + JSON.stringify(value))
@@ -184,7 +188,7 @@ async function comments(repo: string, number: number, query: string, opts: GhOpt
 export function prTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
     name: 'bgh_pr',
-    description: 'List PRs via cursor, or read by number. Metadata and CI summary by default. Use page for comments, files and reviews, cursor for threads.',
+    description: 'List PRs via cursor, or read by number. Metadata and CI summary by default. Use page for checks, comments, files and reviews, cursor for threads.',
     parameters: parameters({
       repo: repoField, number: numberField, ...listFilters, base: textField,
       state: { type: 'string', enum: ['open', 'closed', 'merged', 'all'] },
@@ -208,21 +212,25 @@ export function prTool(runtime: ToolRuntime): ToolDefinitionLike {
       const result: Args = { status: 'ok', repo, pullRequest: snapshot(pr) }
       const next: string[] = []
       if (include.has('checks')) {
-        result.checks = (pr.statusCheckRollup ?? []).map(check => ({
+        const rollup = pr.statusCheckRollup ?? []
+        const checks = page.slice(rollup)
+        result.checks = checks.map(check => ({
           name: check.name || check.context, state: check.conclusion || check.state || check.status,
           link: check.detailsUrl || check.targetUrl,
         }))
+        if (page.meta(checks.length, rollup.length).nextPage) next.push('checks')
       }
       if (include.has('files') || include.has('patches')) {
         const files = await ghApi<Array<{ filename: string; status: string; additions: number; deletions: number; patch?: string }>>(
           'repos/' + repo + '/pulls/' + number + '/files?' + page.query, opts)
         let budget = runtime.config.maxDiffChars
+        if (include.has('patches')) result.patchesTruncated = false
         result.files = files.map(file => {
+          if (include.has('patches') && file.patch && file.patch.length > budget) result.patchesTruncated = true
           const patch = include.has('patches') && file.patch && budget > 0 ? cap(file.patch, budget) : undefined
           if (patch) budget -= patch.length
           return { path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, patch }
         })
-        if (budget < 0) result.patchesTruncated = true
         if (page.meta(files.length, pr.changedFiles).nextPage) next.push('files')
       }
       if (include.has('diff')) {
@@ -319,10 +327,9 @@ function uncertain() {
   return err('unknown-result', 'GitHub did not confirm the requested change.', 'Check the remote state before retrying.')
 }
 
-async function staleEdit(args: Args, path: string, opts: GhOptions): Promise<boolean> {
-  if (args.updatedAt === undefined) return false
-  const latest = await ghApi<{ updated_at?: string; number?: number }>(path, opts)
-  return latest.number !== args.number || latest.updated_at !== args.updatedAt
+async function staleEdit(kind: 'issue' | 'pr', args: Args, opts: GhOptions): Promise<boolean> {
+  const latest = await readTarget(kind, args, opts)
+  return latest.updated_at !== args.updatedAt
 }
 
 export function prCreateTool(runtime: ToolRuntime): ToolDefinitionLike {
@@ -361,7 +368,7 @@ export function prUpdateTool(runtime: ToolRuntime): ToolDefinitionLike {
       const opts = options(runtime, exec.signal)
       const { repo, number } = args
       const path = 'repos/' + String(repo) + '/pulls/' + String(number)
-      if (await staleEdit(args, path, opts)) return err('conflict', 'The PR changed after approval. Inspect it before editing.')
+      if (await staleEdit('pr', args, opts)) return err('conflict', 'The PR changed after approval. Inspect it before editing.')
       const patch = pick(args, ['title', 'body', 'base', 'state'])
       if (Object.keys(patch).length) {
         const item = await ghApi<Created>(path, { ...opts, method: 'PATCH', body: patch })
@@ -442,7 +449,7 @@ export function parseReviewComments(raw: unknown): ReviewCommentsResult {
 export function prReviewTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
     name: 'bgh_pr_review',
-    description: 'Review a PR with optional line comments. A request for changes requires a body. Thread actions take threadId.',
+    description: 'Review a PR with optional line comments. Both comment and request-changes require a top-level body. Thread actions take threadId.',
     parameters: parameters({
       repo: repoField, number: numberField, expectedHeadSha: expectedHead, body: textField, threadId: textField,
       action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'] },
@@ -460,6 +467,7 @@ export function prReviewTool(runtime: ToolRuntime): ToolDefinitionLike {
       const opts = options(runtime, exec.signal)
       const { repo, number, action, threadId } = args
       if (action === 'resolve-thread' || action === 'unresolve-thread') {
+        await verifyThreadTarget(args, opts)
         const mutation = action === 'resolve-thread'
           ? 'mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
           : 'mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
@@ -474,8 +482,8 @@ export function prReviewTool(runtime: ToolRuntime): ToolDefinitionLike {
         ...note, ...startLine ? { start_line: startLine, start_side: note.side } : {},
       }))
       const event = action === 'approve' ? 'APPROVE' : action === 'request-changes' ? 'REQUEST_CHANGES' : 'COMMENT'
-      const current = await ghApi<{ head: { sha: string } }>('repos/' + String(repo) + '/pulls/' + String(number), opts)
-      if (current.head.sha !== args.headSha) return err('conflict', 'The PR changed after approval. Review the latest head.')
+      const current = await readTarget('pr', args, opts)
+      if (current.head?.sha !== args.headSha) return err('conflict', 'The PR changed after approval. Review the latest head.')
       const review = await ghApi<{ id: number; state: string; html_url: string }>(
         'repos/' + String(repo) + '/pulls/' + String(number) + '/reviews', {
           ...opts, method: 'POST',
@@ -496,6 +504,7 @@ export function prCommentTool(runtime: ToolRuntime): ToolDefinitionLike {
     timeoutMs: 60_000,
     async execute(args, exec) {
       const { repo, number } = args
+      await readTarget('pr', args, options(runtime, exec.signal))
       const result = await ghApi<{ id: number; html_url: string }>('repos/' + String(repo) + '/issues/' + String(number) + '/comments',
         { ...options(runtime, exec.signal), method: 'POST', body: { body: args.body } })
       if (!result?.id) return uncertain()
@@ -507,7 +516,7 @@ export function prCommentTool(runtime: ToolRuntime): ToolDefinitionLike {
 export function prMergeTool(runtime: ToolRuntime): ToolDefinitionLike {
   return {
     name: 'bgh_pr_merge',
-    description: 'Merge the approved PR head using squash (default), merge or rebase. Keeps the source branch.',
+    description: 'Merge the approved PR head with squash (default), merge or rebase. Repository settings may automatically delete the source branch.',
     parameters: parameters({
       repo: repoField, number: numberField, expectedHeadSha: expectedHead,
       method: { type: 'string', enum: ['merge', 'squash', 'rebase'] },
@@ -519,16 +528,17 @@ export function prMergeTool(runtime: ToolRuntime): ToolDefinitionLike {
       const opts = options(runtime, exec.signal)
       const { repo, number, headSha, base } = args
       const path = 'repos/' + String(repo) + '/pulls/' + String(number)
-      const pr = await ghApi<{ head: { sha: string }; base: { ref: string } }>(path, opts)
-      if (pr.head.sha !== headSha || pr.base.ref !== base) {
-        return err('conflict', 'The PR head or target branch changed. Review it again before merging.')
+      const pr = await readTarget('pr', args, opts)
+      if (pr.head?.sha !== headSha || pr.base?.ref !== base || pr.state !== 'open' || pr.merged || pr.draft || pr.mergeable === false) {
+        return err('conflict', 'The PR changed or is no longer mergeable. Review it again before merging.')
       }
       const method = args.method ?? 'squash'
       const result = await ghApi<{ merged?: boolean; sha?: string }>(path + '/merge',
         { ...opts, method: 'PUT', body: { merge_method: method, sha: headSha } })
       if (!result.merged) return err('not-merged', 'GitHub did not merge this PR. Inspect the current status before retrying.')
       return {
-        status: 'ok', repo, number, method, sha: result.sha, merged: true, branchDeleted: false,
+        status: 'ok', repo, number, method, sha: result.sha, merged: true, branchDeletionRequested: false,
+        branchPolicy: 'GitHub repository settings may automatically delete the source branch.',
         url: webBase(opts.host) + '/' + String(repo) + '/pull/' + String(number),
       }
     },
@@ -568,7 +578,7 @@ export function issueUpdateTool(runtime: ToolRuntime): ToolDefinitionLike {
       const { repo, number } = args
       const opts = options(runtime, exec.signal)
       const path = 'repos/' + String(repo) + '/issues/' + String(number)
-      if (await staleEdit(args, path, opts)) return err('conflict', 'The issue changed after approval. Inspect it before editing.')
+      if (await staleEdit('issue', args, opts)) return err('conflict', 'The issue changed after approval. Inspect it before editing.')
       const patch = pick(args, ['title', 'body', 'state', 'assignees'])
       const ignored: string[] = []
       if (Object.keys(patch).length) {

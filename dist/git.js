@@ -1,5 +1,5 @@
 /** Local repository discovery and GitHub-only pushes. Never expose a raw remote URL. */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -28,8 +28,16 @@ export function isBranch(branch) {
         && branch.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock'));
 }
 function gitEnvironment(options) {
+    const env = childEnv(options.pushHost ?? 'github.com', !!options.pushHost);
+    if (!options.pushHost) {
+        // Local inspection never needs gh config or login-bearing proxy URLs.
+        for (const key of Object.keys(env)) {
+            if (/^(?:GH_CONFIG_DIR|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/iu.test(key))
+                delete env[key];
+        }
+    }
     return {
-        ...childEnv(options.pushHost ?? 'github.com', !!options.pushHost),
+        ...env,
         GIT_CONFIG_NOSYSTEM: '1',
         // Git for Windows accepts /dev/null, but not Node's Win32 device path.
         GIT_CONFIG_GLOBAL: '/dev/null',
@@ -39,6 +47,40 @@ function gitEnvironment(options) {
         ...options.objectDirectory ? { GIT_OBJECT_DIRECTORY: options.objectDirectory } : {},
     };
 }
+/** A push starts both git-remote-https and credential helpers. Stop the whole
+ * transport before cleaning up its temporary repository. */
+function stopGit(child, transport) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null)
+        return;
+    if (transport && process.platform !== 'win32') {
+        // Only transport processes are spawned as leaders of a new process group.
+        try {
+            process.kill(-child.pid, 'SIGKILL');
+            return;
+        }
+        catch { /* Already exited or unavailable. Fall back to the direct child. */ }
+    }
+    else if (transport) {
+        const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? process.env.WINDIR;
+        if (root && isAbsolute(root)) {
+            // Restrict the operation to the running child and its image, and retire
+            // taskkill if Git exits on its own before taskkill starts processing.
+            const args = ['/PID', String(child.pid), '/FI', 'IMAGENAME eq git.exe', '/T', '/F'];
+            const killer = execFile(join(root, 'System32', 'taskkill.exe'), args, {
+                env: gitEnvironment({}), windowsHide: true, timeout: 3_000,
+            }, () => {
+                if (child.exitCode === null && child.signalCode === null)
+                    child.kill();
+            });
+            child.once('exit', () => {
+                if (killer.exitCode === null && killer.signalCode === null)
+                    killer.kill();
+            });
+            return;
+        }
+    }
+    child.kill();
+}
 /** Capture bounded output. CLI arguments are passed directly, without a shell. */
 export function runGit(cwd, args, options = {}) {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000);
@@ -46,22 +88,33 @@ export function runGit(cwd, args, options = {}) {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
         // On Windows, resolve git.exe outside the untrusted checkout.
+        const transport = !!options.pushHost;
         const child = spawn('git', ['-C', cwd, ...args], {
             cwd: dirname(process.execPath),
             env: gitEnvironment(options),
             stdio: ['ignore', 'pipe', 'pipe'],
-            signal,
+            detached: transport && process.platform !== 'win32',
             windowsHide: true,
         });
         let stdout = '';
         let stderr = '';
         let overflow = false;
+        let stopping = false;
+        const stop = () => {
+            if (stopping)
+                return;
+            stopping = true;
+            stopGit(child, transport);
+        };
+        signal.addEventListener('abort', stop, { once: true });
+        if (signal.aborted)
+            stop();
         child.stdout.setEncoding('utf8').on('data', (chunk) => {
             if (overflow)
                 return;
             if (stdout.length + chunk.length > 1_000_000) {
                 overflow = true;
-                child.kill();
+                stop();
                 return;
             }
             stdout += chunk;
@@ -70,9 +123,14 @@ export function runGit(cwd, args, options = {}) {
             stderr = (stderr + chunk).slice(-8_192);
         });
         child.on('error', reject);
-        child.on('close', code => resolve(overflow
-            ? { code: -1, stdout: '', stderr: 'Git output exceeded the limit.' }
-            : { code: code ?? -1, stdout, stderr }));
+        child.on('close', code => {
+            signal.removeEventListener('abort', stop);
+            if (signal.aborted)
+                return reject(signal.reason);
+            resolve(overflow
+                ? { code: -1, stdout: '', stderr: 'Git output exceeded the limit.' }
+                : { code: code ?? -1, stdout, stderr });
+        });
     });
 }
 /** Resolve the current branch, then prefer origin, upstream, or one unambiguous repository. */
@@ -80,10 +138,12 @@ export async function readWorkspace(cwd, signal, host = 'github.com') {
     signal?.throwIfAborted();
     const [remotes, branch] = await Promise.all([
         runGit(cwd, ['config', '--local', '--null', '--get-regexp', '^remote\\..*\\.url$'], { signal }).catch(() => null),
-        runGit(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { signal }).catch(() => null),
+        runGit(cwd, ['symbolic-ref', '--quiet', 'HEAD'], { signal }).catch(() => null),
     ]);
     signal?.throwIfAborted();
-    const current = branch?.code === 0 ? branch.stdout.trim() : '';
+    // --short can produce "heads/main" when a tag is also called "main".
+    const ref = branch?.code === 0 ? branch.stdout.replace(/\r?\n$/u, '') : '';
+    const current = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
     const info = { repo: null, host: null, remote: null, branch: isBranch(current) ? current : null };
     if (remotes?.code !== 0)
         return info;
@@ -126,7 +186,9 @@ export async function preparePush(options) {
         throw new Error('The selected remote must have exactly one GitHub HTTPS or SSH push URL for the connected host.');
     }
     const resolveCommit = async (ref) => {
-        const result = await runGit(cwd, ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], { signal });
+        // rev-parse can fall back to a tag named "refs/heads/..." or
+        // "refs/remotes/...". A push source and its lease require exact refs.
+        const result = await runGit(cwd, ['show-ref', '--verify', '--hash', ref], { signal });
         return result.code === 0 ? result.stdout.trim() : '';
     };
     const sha = await resolveCommit('refs/heads/' + branch);

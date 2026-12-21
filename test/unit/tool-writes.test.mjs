@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { agentHost, pr, repo, response, sha } from '../helpers/agent-host.mjs'
 
 const update = '2026-12-21T15:01:32Z'
-const issue = { number: 128, updated_at: update }
+const issue = { number: 128, updated_at: update, repository_url: 'https://api.github.com/repos/' + repo }
 const url = 'https://github.invalid/' + repo
 
 test('GitHub issue actions keep Markdown whitespace, clear fields explicitly and report ignored assignments', async t => {
@@ -41,6 +41,55 @@ test('editing a changed item fails before the first mutation', async t => {
   current = { ...issue, updated_at: 'newer' }
   assert.equal((await host.run(pending)).code, 'conflict')
   assert.equal(host.writes().length, 0)
+})
+
+test('approval cannot follow redirects or switch kind or identity before dispatch, even with the same SHA and ref', async t => {
+  let current
+  const host = agentHost(t, () => response(current))
+  for (const [name, args] of [
+    ['bgh_pr_merge', {}],
+    ['bgh_pr_review', { action: 'approve' }],
+    ['bgh_pr_update', { title: 'changed' }],
+    ['bgh_pr_comment', { body: 'changed' }],
+  ]) {
+    for (const change of [
+      { base: { ...pr.base, repo: { full_name: 'elsewhere/archive' } } },
+      { base: { ref: pr.base.ref } },
+      { base: { ...pr.base, repo: { full_name: [repo] } } },
+      { repository_url: 'https://api.github.com/repos/elsewhere/archive' },
+      { number: 123 }, { node_id: 'different' }, { pull_request: {} }, { head: undefined },
+    ]) {
+      current = { ...pr, updated_at: update }
+      const call = host.execution(name, { repo, number: pr.number, ...args })
+      assert.equal((await host.ask(call)).kind, 'ask', name)
+      current = { ...current, ...change }
+      assert.equal((await host.run(call)).code, 'conflict', name)
+    }
+  }
+  for (const change of [
+    { repository_url: 'https://api.github.com/repos/elsewhere/archive' },
+    { repository_url: 'https://another.invalid/repos/' + repo },
+    { repository_url: [issue.repository_url] },
+    { repository_url: undefined }, { number: 1 }, { pull_request: {} }, { head: pr.head, base: pr.base },
+  ]) {
+    current = issue
+    const call = host.execution('bgh_issue_update', { repo, number: 128, state: 'closed' })
+    assert.equal((await host.ask(call)).kind, 'ask')
+    current = { ...issue, ...change }
+    assert.equal((await host.run(call)).code, 'conflict')
+  }
+  assert.equal(host.writes().length, 0)
+})
+
+test('a transferred review thread cannot be resolved after approval', async t => {
+  let owner = repo
+  const host = agentHost(t, () => response({ data: { node: { pullRequest: { number: 131, repository: { nameWithOwner: owner } } } } }))
+  const call = host.execution('bgh_pr_review', { repo, number: 131, action: 'resolve-thread', threadId: 'thread' })
+  assert.equal((await host.ask(call)).kind, 'ask')
+  owner = 'elsewhere/archive'
+  assert.equal((await host.run(call)).code, 'conflict')
+  assert.equal(host.reads().length, 2)
+  assert.ok(host.reads().every(read => JSON.parse(read.input).query.startsWith('query')))
 })
 
 test('failed operations never retry partial writes or claim success on lost responses', async t => {
