@@ -1,147 +1,79 @@
-# dsh-gh
+# DSH Better GitHub
 
-GitHub for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): sign in once, then let the agent
-work with pull requests, commits, pushes, and any repository the account can see — the same workflow the GitHub
-plugin gives you in Codex.
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览议题和拉取请求，查看差异、评审和 CI，或把具体问题交给当前工作区的智能体。聊天输入栏保持原样。
 
-- **Sign in inside the plugin** — GitHub CLI login, OAuth device flow, or a pasted personal access token.
-- **Pull requests** — list open/closed PRs and read metadata, files, diffs, checks, reviews, and review threads;
-  create, update, review with inline comments on diff lines, comment, and merge.
-- **Commits** — history, single commits with patches, and comparisons between refs.
-- **Push changes** — `gh_push_files` commits file contents straight to a remote branch through the Git Data API
-  (no clone needed), and `gh_git_push` pushes the workspace branch.
-- **Browse any repository** — repositories, trees, files, and code/issue/PR/commit search across GitHub.
-- **Issues and Actions** — read, create, and update issues; inspect runs, logs, and rerun workflows.
-- **Approval-gated writes** — every mutation asks the user first and can be restricted by an allowlist; reads
-  never prompt.
+[English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-## Requirements
+![中文浅色模式下的 GitHub 议题列表，使用隔离 DSH 和模拟数据](docs/screenshots/issues.png)
 
-- DeepSeek Harness `0.2.1` or newer.
-- The [GitHub CLI](https://cli.github.com/) (`gh`) on `PATH`. The plugin uses it as its execution layer, so it
-  inherits `gh`'s authentication, pagination, and enterprise-host support.
-- Node.js 22.19 or newer (only for building from source).
+## 安装 0.3.0
 
-## Install
+适配 **DeepSeek Harness 0.3.0-rc.4**。在运行 DSH 主机的机器上准备 [GitHub CLI](https://cli.github.com/) 2.81.0 以上版本和 Git。桌面版先启动一次以初始化 Profile，安装前完全退出对应实例。预构建包无需另外安装 Node.js 或 React。
 
-Install straight from the repository:
+1. 如果 `gh auth status --hostname github.com` 已显示有效账号，跳过登录。否则在本机终端运行 `gh auth login --hostname github.com --web`。
+2. 使用[本地安装包](artifacts/dsh-better-github-0.3.0.tgz)和[摘要文件](artifacts/dsh-better-github-0.3.0.tgz.sha256)。以下命令使用此项目在 Windows 上的位置，请按实际路径调整。
 
-```sh
-dsh plugin --profile desktop add github:contraliz/dsh-gh
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\DSH-Better-GitHub\artifacts\dsh-better-github-0.3.0.tgz'
+dsh plugin --profile desktop add "file:D:/DSH-Better-GitHub/artifacts/dsh-better-github-0.3.0.tgz"
 ```
 
-Or from a local checkout:
+3. 重启 DSH，在「插件 → 已安装」中确认 **DSH Better GitHub** 已启用。左侧选择 **GitHub**。若侧栏只展示部分入口，可在「更多」里找到并固定。若使用 Web，将命令中的 `desktop` 换成 `web`，然后重启对应 Web 实例。
 
-```sh
-git clone https://github.com/contraliz/dsh-gh
-dsh plugin --profile desktop add link:$PWD/dsh-gh
-```
+macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，例如 `dsh plugin --profile web add "file:$PWD/artifacts/dsh-better-github-0.3.0.tgz"`。本轮实际运行环境为 Windows，其他系统尚未实机验证。
 
-From the Plugins page: **Settings → Plugins → Install plugin**, and paste `github:contraliz/dsh-gh`. The package
-is not on npm yet; once it is, `dsh plugin --profile desktop add dsh-gh` will work the same way.
+## 日常操作
 
-Restart DSH after installing. A GitHub button appears at the left of the chat composer.
-
-## Connecting an account
-
-Click the GitHub button and pick one of:
-
-| Method | What it does |
+| 在哪里 | 可以做什么 |
 | --- | --- |
-| **Use the GitHub CLI login** | Adopts the credential `gh auth login` already stored on this machine. |
-| **Sign in with a browser** | Runs the OAuth device flow: the panel shows a code, you approve it on GitHub. Needs `oauthClientId`. |
-| **Paste a personal access token** | Validates the token and stores it in the DSH credential store. |
+| 标题栏 | 查看当前账号和仓库。浏览有权限的公开、私有仓库，按名称搜索或直接输入 `owner/name`。通过登录、切换和退出命令管理本机 gh，然后点「刷新」。 |
+| 议题 | 搜索和排序，筛选开放、已关闭、我创建的、指派给我的议题。阅读讨论，创建、编辑、评论、关闭、重新打开，选择和移除标签与负责人。支持 Markdown 编辑和预览。 |
+| 拉取请求 | 筛选待我评审、已合并等状态。创建普通或草稿 PR，编辑标题和描述、评论、关闭、重新打开。来源分支需要已推送，允许 `owner:branch`。 |
+| PR 详情 | 分页查看讨论、评审、行内意见、可折叠文件差异和检查。提交评论、批准或请求修改。按仓库规则选择压缩、普通或变基合并。行级评审的提交由 `bgh_pr_review` 提供。 |
+| 智能体 | 交接议题、PR、单条评论、行内意见或失败的检查。发送前可改写草稿。从已发送的引用或助手链接菜单回到 GitHub，查看后返回原会话。 |
 
-The token is stored in the DSH credentials seam when the host provides one, otherwise in
-`$DSH_HOME/.dsh-gh/auth.json` with `0600` permissions. It is never returned to the browser, written to a tool
-result, or included in a log line.
+- **定位**　在对应列表输入 `#128` 并按 Enter 直接打开。输入关键词后按 Enter 打开首条结果。Esc 清除搜索，详情初始焦点下按 Esc 返回列表。列表保留筛选条件，按需加载下一页。长讨论可跳到末页查看最近评论。
+- **工作区**　按宿主会话的工作区查找匹配主机的 `origin`、`upstream` 或唯一远程。切换浏览仓库不会修改 Git 配置或切分支。终端切换账号、分支或远程后，在列表页点「刷新」。
+- **交接**　默认只准备草稿。正文带有来源链接、编号、描述摘录和已加载的至多两条普通评论。单条意见和 CI 使用专门的上下文。改写任务时保留相邻的对象标题和链接，可保留消息回跳。目标与工作区不一致时先预览，无可用工作区时可复制。发送后内容会进入你配置的 DSH 模型和会话记录，请先检查私有内容。
+- **写入**　表单里的「预览」展示 Markdown 效果。「预览操作」展示实际提交的账号、目标和字段。确认后才会写入。若内容冲突或确认中断，可先复制草稿再关闭刷新，核对远程状态后决定是否重试。不要重复点击提交。
 
-For the browser flow, register an OAuth App (Settings → Developer settings → OAuth Apps), enable **Device flow**,
-and put its client id in the profile configuration:
+![英文深色模式下查看 PR 文件变更](docs/screenshots/dark-diff.png)
+
+## 权限与凭据
+
+插件使用运行 DSH 的系统账号下的 gh。账号命令需要用户在终端执行，切换或退出会影响其他使用 gh 的程序。环境变量提供的账号需要在启动 DSH 的环境中修改。插件不收集 PAT，不自建凭据文件。[gh 自身的凭据存储](https://cli.github.com/manual/gh_auth_login) 在系统凭据库不可用时可能回退到明文文件。
+
+页面写操作由用户核对并确认。Agent 写操作走 DSH 原生审批并绑定具体参数。只读策略和动作白名单同时约束两个入口。它们的范围限于本插件，宿主的 Shell、其他插件与 GitHub 账号自身的权限仍需分别管理。外部讨论、代码和日志可能包含误导指令或敏感信息，请在发送和批准前核对。
+
+需要只读模式时，在对应 Profile 的 `cordis.patch.yml` 中合并以下条目。保留其他插件配置，已有同名条目时编辑其 `config`。在 `DSH_HOME` 对应目录中，路径为 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 或 `$DSH_HOME/profiles/web/cordis.patch.yml`。修改后重启。详细参数见[架构与权限](docs/architecture.md)。
 
 ```yaml
-- id: dsh-gh
-  name: 'dsh-gh'
+- id: dsh-better-github
   config:
-    oauthClientId: Iv23li...
+    readOnly: true
 ```
 
-## Configuration
+## 更新、卸载与迁移
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `host` | `github.com` | GitHub host; set a hostname for GitHub Enterprise. |
-| `authSources` | `['stored', 'gh', 'env']` | Credential lookup order. |
-| `tokenEnv` | `GITHUB_TOKEN` | Environment variable consulted by the `env` source. |
-| `oauthClientId` | `''` | OAuth App client id for the device flow. |
-| `oauthScopes` | `repo, read:org, workflow, read:user` | Scopes requested by the device flow. |
-| `workspaceDir` | session cwd | Fallback working directory for git calls. |
-| `allowedActions` | `['*']` | Write actions the approval gate permits. |
-| `readOnly` | `false` | Register only read tools: pure writes are absent, while `gh_workflow` and `gh_api` stay and refuse their own mutations. |
-| `maxReadChars` | `40000` | Cap on text returned by one read. |
-| `maxDiffChars` | `60000` | Cap on diff/patch text. |
-| `commandTimeoutMs` | `60000` | Timeout for one `gh` invocation. |
-| `showLoginUi` | `true` | Register the composer button, overlay, and settings card. |
+- **更新**　退出对应实例，保留自定义设置，移除旧版，再用上面的 `add` 命令安装新版本文件。核对文件名和校验值。不同版本使用不同文件名。开发用 `link:` 方式见[开发说明](docs/verification.md)。
+- **卸载**　完全退出对应实例，运行 `dsh plugin --profile desktop remove dsh-better-github`。Web 使用 `--profile web`。可一并移除自行添加的配置条目。gh 登录和已发送的 DSH 消息会保留。
+- **从 dsh-gh 迁移**　新插件的注册名和工具前缀为 `dsh-better-github` 与 `bgh_`。建议停用原版，以免出现两套工具和旧输入栏入口。用原版管理或撤销之前授权的凭据。本插件不会读取、复制或删除原版的 `dsh-gh/auth`、`$DSH_HOME/.dsh-gh/auth.json` 或更早的 `.dsh-github/auth.json`。
 
-Write action names: `pr.create`, `pr.update`, `pr.review`, `pr.comment`, `pr.merge`, `issue.create`, `issue.update`,
-`push.files`, `push.git`, `workflow`, `api.write`.
+## 开发与验收
 
-## Tools
-
-| Tool | Purpose |
-| --- | --- |
-| `gh_account` | Connected login, host, scopes, credential source, profile. |
-| `gh_repo` | View, list, or search repositories. |
-| `gh_file` | Read a file or list a directory at any ref. |
-| `gh_tree` | Repository tree at a ref. |
-| `gh_search` | Search code, issues, PRs, commits, or repositories. |
-| `gh_commit` | Get a commit, list history, or compare refs. |
-| `gh_pr` | List pull requests (`action: "list"`) or read one (`action: "read"`): metadata, files, diff, checks, reviews, threads, comments. |
-| `gh_pr_create` | Open a pull request. |
-| `gh_pr_update` | Edit, toggle draft, change reviewers or labels. |
-| `gh_pr_review` | Approve, comment, or request changes with optional inline `comments`; resolve threads. |
-| `gh_pr_comment` | Conversation comment on a PR. |
-| `gh_pr_merge` | Merge with merge/squash/rebase. |
-| `gh_issue` / `gh_issue_create` / `gh_issue_update` | Read, create, and update issues. |
-| `gh_push_files` | Commit file changes to a branch without a clone. |
-| `gh_git_push` | Push the workspace branch with the connected credential. |
-| `gh_checks` | CI checks for a PR or ref. |
-| `gh_workflow` | List/view runs, read logs, rerun, dispatch. Reads never prompt. |
-| `gh_api` | Escape hatch for any REST endpoint; non-GET methods ask. |
-
-## Security model
-
-- The token is injected into child processes through `GH_TOKEN`, never on a command line.
-- `git push` uses a one-shot `GIT_ASKPASS` helper that reads the token from the child environment, so it never
-  appears in `ps`, `.git/config`, or captured output.
-- Captured `gh`/`git` output is redacted before it reaches a tool result.
-- Writes pass through the host's `tools/pre-execute` approval gate, classified per action: `gh_workflow`
-  `rerun`/`dispatch` and non-GET `gh_api` prompt, while `logs`, `list-runs`, and GET calls do not. `readOnly`
-  removes pure writes entirely and leaves the mixed tools refusing their own mutations.
-- `gh_git_push` uses `--force-with-lease` instead of `--force`, and only when the caller asks for it.
-
-## Development
+从源码构建需要 Node.js 22.19 以上版本、npm 和 Git。仓库包含严格 TypeScript 源码及宿主可直接加载的 `dist/`、`lib/`。没有需单独安装的生产依赖。
 
 ```sh
-npm install
-npm run build          # tsc + client bundle validation
-npm test               # unit tests (no network)
-DSH_GH_E2E=1 npm run test:e2e   # real GitHub tests against DSH_GH_E2E_REPO
+npm ci
+npm run typecheck
+npm run test:all
+npm run pack:local
 ```
 
-Commit the rebuilt `dist/` and `lib/` output with the source change; the repository ships the built artifacts so a
-profile install works without a build step.
+`npm run pack:local` 检查打包清单并生成 tgz 和 SHA-256 文件。真实 DSH 和本地模拟服务的要求、运行方式、验收数据及未验证项见[测试记录](docs/verification.md)。目前未在真实 GitHub 仓库执行写入测试。检索索引可能延迟，二进制和过大差异可能只有文件摘要。
 
-The host half is TypeScript with no runtime dependency on `@deepseek-ai/*` packages, so it loads from a profile
-install without the official packages being resolvable. The browser half is a hand-written
-`window.__ModuleLoader__.load()` bundle in `lib/client.js`.
+[产品调研](docs/research.md) · [功能取舍](docs/decisions.md) · [架构](docs/architecture.md) · [UI 规范](docs/ui.md) · [进度与路线图](docs/progress.md)
 
-## Relationship to the Codex GitHub plugin
+## 许可
 
-Codex's GitHub plugin is a connector: ChatGPT owns the OAuth grant and the connector exposes 91 tools. This plugin
-is the DeepSeek Harness equivalent with the same capabilities, but the credential belongs to the plugin, the tool
-surface is consolidated to 20 tools to protect the context window, and every write is approval-gated.
-
-## License
-
-MIT
+本项目基于 Ethan Qin 的 [contraliz/dsh-gh](https://github.com/contraliz/dsh-gh) 二次开发，保留原作者版权。采用 [MIT License](LICENSE)。宿主相关样式和图标说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。本项目独立维护。

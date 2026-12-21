@@ -25,3 +25,9 @@
 - **Issue**　[Issues REST API](https://docs.github.com/en/rest/issues/issues) 的列表可能包含 PR。分页测试要覆盖整页为 PR 的情况。标签和负责人可能因权限不足被静默忽略，需核对响应并反馈部分成功。更新时省略未改字段，明确清空才传空数组。
 - **检查**　[`gh pr checks`](https://cli.github.com/manual/gh_pr_checks) 的退出码 8 表示仍在运行。区分等待、失败、取消、跳过、通过、无检查和无法读取，避免把未知误报为通过。
 - **评审与合并**　[评审接口](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request) 可带 `commit_id` 指明评审版本。[直接合并接口](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) 可携带用户看到的头提交 `sha`。若版本变化返回 409，应刷新再确认，避免自动改用最新版本重试。
+
+## 实现后的协议复核
+
+- [gh 2.81 的身份 JSON](https://github.com/cli/cli/blob/v2.81.0/pkg/cmd/auth/status/status.go) 支持按主机取得登录记录。[2.106.1 身份实现](https://github.com/cli/cli/blob/v2.106.1/pkg/cmd/auth/status/status.go) 配合 [go-gh 主机发现](https://github.com/cli/go-gh/blob/v2.17.1/pkg/auth/auth.go) 表明，仅设置 `GH_HOST` 也会把主机加入候选列表。无环境凭据时，插件在探测身份时仅传 `--hostname`。回环测试用空配置核实未登录输出。
+- [检查导出](https://github.com/cli/cli/blob/v2.106.1/pkg/cmd/pr/checks/checks.go#L171-L178) 与 [PR 状态汇总](https://github.com/cli/cli/blob/v2.106.1/api/export_pr.go#L127-L155) 的数据结构有差异。测试分别模拟 JSON 命令的 bucket 和 CheckRun / StatusContext，并覆盖旧版非零退出码。
+- 对照 [GraphQL 搜索限制](https://docs.github.com/en/graphql/reference/search) 和 [拉取请求文件上限](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) 为 1,000 和 3,000 条边界分别增加提示和停止条件。[GitHub 评审规则](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews) 要求避免向作者提供批准自己变更的操作。

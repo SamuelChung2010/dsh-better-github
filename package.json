@@ -62,7 +62,10 @@
     "test:e2e": "node --test test/e2e/*.test.mjs",
     "test:all": "npm run build && node --test test/unit/*.test.mjs test/e2e/*.test.mjs",
     "test:visual": "node test/visual/dsh.mjs",
-    "test:compat": "node --test test/compat/installed-tools.mjs"
+    "test:compat": "node --test test/compat/installed-tools.mjs",
+    "test:desktop": "node test/compat/desktop-host.mjs",
+    "test:gh": "node --test test/compat/loopback-gh.mjs",
+    "pack:local": "npm run build && node scripts/package.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",

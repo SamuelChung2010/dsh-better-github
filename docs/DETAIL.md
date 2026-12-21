@@ -1,12 +1,12 @@
 ## Start in a workspace
 
-1. Install GitHub CLI 2.81 or later on the DSH host and run `gh auth login --web`.
+1. Install GitHub CLI 2.81 or later on the DSH host. If needed, sign in with `gh auth login --web`.
 2. Select **GitHub** in the sidebar. Check the account and select the repository beside the heading to switch projects.
 3. Choose Issues or Pull requests. Search by keyword, or enter `#128` and press Enter to open an item.
 
 ## Work with an agent
 
-**Hand off to agent** prepares an editable DSH draft. You can also start with an individual comment, review or failing check. Verify the workspace and quoted content before sending.
+**Hand off to agent** prepares an editable DSH draft. You can also start with an individual comment, review or failing check. Verify the workspace and quoted content before sending. Keep the heading and URL together to return to GitHub from the sent message.
 
 ## Publish changes
 

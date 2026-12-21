@@ -1,4 +1,14 @@
-# The compiler and browser bundler write LF on all platforms.
+# Keep npm inputs and generated output byte-identical across checkout settings.
+*.ts text eol=lf
+*.tsx text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.yml text eol=lf
+*.sha256 text eol=lf
+LICENSE text eol=lf
 dist/** text eol=lf
 lib/** text eol=lf
 *.png binary

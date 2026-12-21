@@ -1,0 +1,39 @@
+# GitHub 面板的宿主界面规范
+
+## 依据
+
+实机基准为 DeepSeek Harness Desktop 0.3.0-rc.4 的打包源码和它提供的 Web 界面。安装构建标识为 `63fc956a03bd0f5959dc06614651ee8016a6b53e`。公开源码参照 [9e7a095](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b)，版本有差异时以安装包与实测为准。首次设计前在隔离 Profile 检视了插件管理、自动化任务、设置、代码评审及启用变更请求与工作树后的入口。
+
+| 参考 | 在插件中的采用方式 |
+| --- | --- |
+| [自动化任务](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/client/ui-schedule/src/client) | 主列宽度、顶栏、筛选行、搜索框、行高、空状态与进入会话的方式 |
+| [插件管理](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/client/ui-plugin-manager/src/client) 和 [设置](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/client/ui-settings) | 详情返回、列表操作、元信息层次与短对话框 |
+| [Forge 评审](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/experimental/client-ui-forge) 和 [工作树](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/experimental/worktree) | 借用分支、评审与检查的组织方式。跨项目评审、工作树创建清理仍由宿主负责 |
+| [侧栏入口](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/extensions/creation-recommendations/references/sidebar-entry.md) 和 [主面板](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/extensions/creation-recommendations/references/main-page.md) | `sidebar.panellist` 与 `main` 使用相同 id/key。入口排序 30。选中、折叠、固定、切换和卸载遵循宿主布局 |
+| [圆角](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/docs/ui-radius.zh.md)、[Web 样式](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/docs/web-styling.zh.md) 与 [原生组件](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/packages/client/ui-primitives) | 使用宿主字号体系、语义色、原生控件、图标和滚动容器。样式仅作用于 `.bgh-*` 区域和自己的模态框 |
+
+## 视觉基线
+
+对照[原生自动化任务](screenshots/native-automations.png)和[议题列表](screenshots/issues.png)。1360 × 860 CSS 像素、默认侧栏、设备像素比 1 时，两个标题的左上角均为 (335.5, 30)，高度均为 28。`browse` 场景对位置设 2 px 容差，逐项比较字号、字重和行高。
+
+| 区域 | 采用值 |
+| --- | --- |
+| 页面 | 宿主字体，正文 14/22。内容宽不超过 960 px，两侧 `clamp(24px, 4vw, 48px)`，上方 28 px，底部留 48 px。macOS 预留宿主窗口框架空间 |
+| 标题栏 | 标题 20/28、500。主按钮 32 px 高，13/20，左右各 12 px。下方 24 px 留白 |
+| 筛选和搜索 | 筛选按钮高 28 px、文字 14/22。搜索高 36 px、0.5 px 三级描边、14 px 搜索图标。焦点由外框反馈 |
+| 列表 | 整行原生按钮，8 px 内边距，12 px 间隔。标题 14/23、500，元信息 13/21。图标 16 px，标签使用中性 Tag |
+| 颜色与圆角 | 背景 `--dsw-alias-bg-base`，文字 `--dsw-alias-label-*`，分隔 `--dsw-alias-border-l3`。筛选、搜索与行使用宿主 sm、md、lg 级别的圆角。状态色只用于图标、检查和增删行 |
+| 窄窗口 | 根据面板可用宽度响应。740 px 以下收起账号和刷新按钮的文字以及列表标签。540 px 以下允许长标题换行，隐藏行尾时间，页边距缩至 20 px。表单允许自然换行，差异在代码区内部横向滚动 |
+
+浅色、深色和系统主题共用相同的样式，颜色从 `--dsw-*` 解析。避免全局选择器、宿主私有类名和 DOM 定位。原生 Button、Input、Menu、Modal、Checkbox、Tooltip、SegmentedControl、Toast、MarkdownText 和 ReferenceChip 管理控件布局、悬停反馈和过渡。议题图标来源及许可见[署名](../THIRD_PARTY_NOTICES.md)。
+
+## 交互验收
+
+- 从侧栏进入 GitHub，标题旁直接切换仓库。账号管理按需打开。未连接时显示终端命令和刷新，不增加登录表单或输入栏按钮。
+- 搜索支持键盘确认、中文输入法合成和 Esc 清空。详情首次聚焦内容，Esc 返回时恢复发起操作的行或搜索框。原生菜单、模态框负责焦点与退出。
+- 长描述不得挡住 PR 的主要标签。详情有返回与刷新，讨论、评审、行内评论、变更、检查各自按需加载。未展开的文件不绘制代码行。
+- 默认过滤没有开放项时提供「查看全部」。无结果、无权限、未登录、网络失败、部分结果和提交结果未知分别说明。错误不展示 CLI 原始诊断。
+- Markdown 预览和远程操作确认分开。预览期间冻结输入。二次确认显示原始内容，明确空值和目标，短暂防连击，焦点停在摘要。取消尚未保存的内容前再次确认。
+- 已发送的交接在用户消息中显示单个引用。打开链接不会自动发送会话或执行远程操作。链接菜单和正文保持原生样式。
+
+实际截图、DPR 和测试平台见[验收记录](verification.md)。升级宿主时先核对公开插槽、原语和 token，重跑视觉测试后再调整尺寸。
