@@ -8,13 +8,32 @@ Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues, pull 
 
 Tested with DeepSeek Harness **0.3.0-rc.4** on Windows. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
 
-Start the desktop app once to initialize its profile, then fully exit it before modifying the profile. Verify the [archive](../artifacts/dsh-better-github-0.3.0.tgz) against its [SHA-256 digest](../artifacts/dsh-better-github-0.3.0.tgz.sha256). Adjust the absolute path to match your installation.
+Start the desktop app once to initialize its profile, then fully exit DSH. Install from [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.0) without cloning the repository or signing in to npm.
 
-```powershell
-dsh plugin --profile desktop add "file:D:/DSH-Better-GitHub/artifacts/dsh-better-github-0.3.0.tgz"
+```sh
+dsh plugin --profile desktop add dsh-better-github@0.3.0
 ```
 
-For Web use `--profile web` and restart the corresponding instance. On macOS or Linux, an example from the source root is `dsh plugin --profile web add "file:$PWD/artifacts/dsh-better-github-0.3.0.tgz"`. These systems have not been tested on hardware.
+Alternatively, install directly from GitHub.
+
+```sh
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"
+```
+
+For Web, replace `desktop` with `web`. To download the [archive](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz) without installing it, use PowerShell on Windows.
+
+```powershell
+curl.exe -fsSL -o dsh-better-github-0.3.0.tgz https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz
+```
+
+Verify the [SHA-256 digest](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz.sha256) before installing the local file from the download directory.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.3.0.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.3.0.tgz"
+```
+
+On macOS or Linux, replace `curl.exe` with `curl` and install with `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.3.0.tgz"`. These systems have not been tested on hardware.
 
 Restart DSH. Look under installed plugins and open **GitHub** in the sidebar or under **More**. There is no account button in the composer. If migrating from `dsh-gh`, disable the old plugin to avoid duplicate capabilities. The new plugin uses `bgh_*` names and does not read, copy or remove old plugin credentials.
 
@@ -36,7 +55,7 @@ Remote changes require either an explicit panel confirmation or native DSH agent
 
 ## Update or remove
 
-Exit DSH and run `dsh plugin --profile desktop remove dsh-better-github`, substituting the profile in use. To update, add the new archive with its new filename, review custom settings, and restart. To uninstall, remove any custom settings you added. Existing DSH messages and your gh login remain intact.
+Exit DSH and run `dsh plugin --profile desktop remove dsh-better-github`, substituting the profile in use. To update, run the install command with the new version, review custom settings, and restart. To uninstall, remove any custom settings you added. Existing DSH messages and your gh login remain intact.
 
 ## Build locally
 

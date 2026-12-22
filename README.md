@@ -4,23 +4,44 @@
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
+## 快速安装
 
-## 安装 0.3.0
+桌面版先启动一次 DSH，然后完全退出。在终端从 [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.0) 安装，无需克隆仓库或登录 npm。
 
-适配 **DeepSeek Harness 0.3.0-rc.4**。在运行 DSH 主机的机器上准备 [GitHub CLI](https://cli.github.com/) 2.81.0 以上版本和 Git。桌面版先启动一次以初始化 Profile，安装前完全退出对应实例。预构建包无需另外安装 Node.js 或 React。
-
-1. 如果 `gh auth status --hostname github.com` 已显示有效账号，跳过登录。否则在本机终端运行 `gh auth login --hostname github.com --web`。
-2. 使用[本地安装包](artifacts/dsh-better-github-0.3.0.tgz)和[摘要文件](artifacts/dsh-better-github-0.3.0.tgz.sha256)。以下命令使用此项目在 Windows 上的位置，请按实际路径调整。
-
-```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\DSH-Better-GitHub\artifacts\dsh-better-github-0.3.0.tgz'
-dsh plugin --profile desktop add "file:D:/DSH-Better-GitHub/artifacts/dsh-better-github-0.3.0.tgz"
+```sh
+dsh plugin --profile desktop add dsh-better-github@0.3.0
 ```
 
-3. 重启 DSH，在「插件 → 已安装」中确认 **DSH Better GitHub** 已启用。左侧选择 **GitHub**。若侧栏只展示部分入口，可在「更多」里找到并固定。若使用 Web，将命令中的 `desktop` 换成 `web`，然后重启对应 Web 实例。
+Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里打开 **GitHub**。
 
-macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，例如 `dsh plugin --profile web add "file:$PWD/artifacts/dsh-better-github-0.3.0.tgz"`。本轮实际运行环境为 Windows，其他系统尚未实机验证。
+**从 GitHub 直接安装**（与上方命令任选其一）
+
+```sh
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"
+```
+
+**仅下载安装包**（Windows PowerShell）
+
+```powershell
+curl.exe -fsSL -o dsh-better-github-0.3.0.tgz https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz
+```
+
+macOS 和 Linux 将 `curl.exe` 换成 `curl`。可对照 [SHA-256](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz.sha256) 核验文件。
+
+![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
+
+## 使用准备与本地安装
+
+适配 **DeepSeek Harness 0.3.0-rc.4**。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
+
+如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.3.0.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.3.0.tgz"
+```
+
+重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.3.0.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
 
 ## 在会话里导入 Issue
 
@@ -65,7 +86,7 @@ macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，
 
 ## 更新、卸载与迁移
 
-- **更新**　退出对应实例，保留自定义设置，移除旧版，再用上面的 `add` 命令安装新版本文件。核对文件名和校验值。不同版本使用不同文件名。开发用 `link:` 方式见[开发说明](docs/verification.md)。
+- **更新**　退出对应实例，保留自定义设置，移除旧版，再用上面的 `add` 命令安装指定版本。使用本地文件时请核对文件名和校验值。开发用 `link:` 方式见[开发说明](docs/verification.md)。
 - **卸载**　完全退出对应实例，运行 `dsh plugin --profile desktop remove dsh-better-github`。Web 使用 `--profile web`。可一并移除自行添加的配置条目。gh 登录和已发送的 DSH 消息会保留。
 - **从 dsh-gh 迁移**　新插件的注册名和工具前缀为 `dsh-better-github` 与 `bgh_`。建议停用原版，以免出现两套工具和旧输入栏入口。用原版管理或撤销之前授权的凭据。本插件不会读取、复制或删除原版的 `dsh-gh/auth`、`$DSH_HOME/.dsh-gh/auth.json` 或更早的 `.dsh-github/auth.json`。
 
