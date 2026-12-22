@@ -4,40 +4,17 @@ import { Button, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconCh
   IconRefreshOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Kind, ListQuery, Status, Target, Written, WriteAction } from '../src/contracts'
 import type { Key, Translate } from './locales'
-import { Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
+import { IssueGlyph, Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
 import { useSearchTerm, usePages, useRead } from './data'
 import { Account, Connect, RepositoryPicker } from './connection'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
+import { useWorkspace, type Selector, type WorkspaceHooks } from './workspace'
 
-type Selector<T> = <R>(select: (snapshot: T) => R) => R
-
-interface SessionRow {
-  id: string
-  retainedBy: { mainView?: number }
-  origin?: string
-  parentId?: string
-}
-
-// Match the DSH workspace tree. The original session remains the return destination.
-function groupSession(rows: Record<string, SessionRow>, current?: string) {
-  let row = current ? rows[current] : undefined
-  const seen = new Set<string>()
-  while (row?.parentId && (row.origin === 'side' || row.origin === 'subagent')) {
-    const parent: SessionRow | undefined = rows[row.parentId]
-    if (!parent || seen.has(row.id)) break
-    seen.add(row.id)
-    row = parent
-  }
-  return row?.id
-}
-
-interface PanelProps {
+interface PanelProps extends WorkspaceHooks {
   t: Translate
   useLocale: Selector<{ active: string }>
-  useSessions: Selector<{ byId: Record<string, SessionRow> }>
-  useWorkspaces: Selector<{ phase: string; items: { workspaceId: string; sessionIds: string[] }[] }>
   restore(): Navigation | undefined
   jump(): Jump | undefined
   entered(jump: Jump | undefined): void
@@ -79,9 +56,7 @@ export function Panel(props: PanelProps) {
   const [jump] = React.useState(props.jump)
   React.useLayoutEffect(() => props.entered(jump), [jump])
   const sessionId = props.useSessions(s => Object.values(s.byId).find(x => (x.retainedBy.mainView ?? 0) > 0)?.id)
-  const owner = props.useSessions(s => groupSession(s.byId, sessionId))
-  const workspaceId = props.useWorkspaces(s => owner ? s.items.find(w => w.sessionIds.includes(owner))?.workspaceId
-    : !sessionId && s.phase === 'ready' && s.items.length === 1 ? s.items[0]?.workspaceId : undefined)
+  const workspaceId = useWorkspace(props, sessionId)
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   const status = access.value
@@ -219,13 +194,6 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
 
 function filters<V extends string>(t: Translate, values: Record<V, Key>) {
   return (Object.keys(values) as V[]).map(id => ({ id, label: t(values[id]) }))
-}
-
-// DSH's own issue symbol from ui-schedule/RecommendationArtwork.
-function IssueGlyph({ size }: { size: number }) {
-  return <svg viewBox="0 0 20 20" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
-    <circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="1.75" fill="currentColor" stroke="none" />
-  </svg>
 }
 
 function Catalog({ nav, ctx, update, open }: {

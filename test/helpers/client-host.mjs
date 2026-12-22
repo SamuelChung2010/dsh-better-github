@@ -56,6 +56,7 @@ export function loadClient(env = {}, enableMessages = false) {
   const ctx = {
     effect(create) { effects.push(create()) },
     inject(_services, fn) { if (enableMessages) fn(ctx) },
+    commandUi: { register: register('command') },
     uiConversation: { userText: { register: register('text') } },
     contextMenus: { register: register('menu') },
     slots: {
@@ -90,12 +91,12 @@ export function loadClient(env = {}, enableMessages = false) {
   let workspaces = [{ workspaceId: 'w1', sessionIds: ['a'] }, { workspaceId: 'w2', sessionIds: ['b'] }]
   const activate = () => mod.apply(ctx)
   const dispose = () => effects.splice(0).reverse().forEach(fn => fn())
-  const render = () => {
-    const { entry, component } = slots.get('main')
-    const props = entry.inject()
-    assert.equal(props.hooks.locale, ctx.locale)
+  const render = composer => {
+    const { entry, component } = slots.get(composer ? 'conversation.input.overlay' : 'main')
+    const props = entry.inject(composer?.sessionId)
+    if (!composer) assert.equal(props.hooks.locale, ctx.locale)
     return h(component, {
-      ...props, t: ctx.locale.bind(pluginId),
+      ...props, ...composer, t: ctx.locale.bind(pluginId),
       useLocale: select => select({ active: language }),
       useSessions: select => select({ byId: sessions }),
       useWorkspaces: select => select({ phase: 'ready', items: workspaces }),

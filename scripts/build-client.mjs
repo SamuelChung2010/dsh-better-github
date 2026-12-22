@@ -15,6 +15,7 @@ const result = await build({
   format: 'cjs',
   charset: 'utf8',
   target: 'es2022',
+  loader: { '.svg': 'dataurl' },
   legalComments: 'none',
   external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
 })

@@ -1,9 +1,10 @@
 /** The sidebar owns the launcher, keyboard behavior, active state and pinning. */
 import * as React from 'react'
-import { IconBranchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import icon from '../icon.svg'
 import { dictionaries, type Translate } from './locales'
 import { Panel, type Navigation } from './panel'
 import { installReferences, type Jump, type ReferenceContext } from './references'
+import { installImport, type ImportContext } from './import-issue'
 
 const id = 'dsh-better-github'
 export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
@@ -22,16 +23,21 @@ interface Context extends ReferenceContext {
   effect(fn: () => () => void, label: string): unknown
 }
 
-function Launcher({ size }: { size: number }) {
-  return <IconBranchOutlineRegular size={size} />
+function Launcher({ size = 16 }: { size?: number }) {
+  // Share the plugin manager artwork while following the sidebar's theme and active color.
+  return <span aria-hidden="true" style={{
+    display: 'inline-block', width: size, height: size,
+    backgroundColor: 'currentColor', mask: `url(${JSON.stringify(icon)}) center / contain no-repeat`,
+  }} />
 }
 
-export function apply(ctx: Context) {
+export function apply(ctx: Context & ImportContext) {
   ctx.effect(() => ctx.locale.register(id, dictionaries), id + ': translations')
   const t = ctx.locale.bind(id)
   let navigation: Navigation | undefined
   let incoming: Jump | undefined
   let host = 'github.com'
+  installImport(ctx, id, t, Launcher)
   installReferences(ctx, t, jump => {
     incoming = jump
     ctx.layout.selectPanel(id)

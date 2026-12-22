@@ -1,6 +1,19 @@
 import type { Target, Detail, Check, Note } from '../src/contracts'
 import type { Translate } from './locales'
 
+export interface Destination { host: string; target: Target }
+
+/** Parse only a canonical GitHub object, never an arbitrary navigation address. */
+export function destination(url: string): Destination | undefined {
+  if (url.length > 510 || /gh[pousr]_|github_pat_/iu.test(url)) return
+  const match = /^https:\/\/([a-z0-9.-]{1,253})\/([a-z\d][a-z\d_-]{0,99})\/([a-z\d_.-]{1,100})\/(issues|pull)\/([1-9]\d{0,9})$/iu.exec(url)
+  if (!match) return
+  const [, host, owner, name, type, raw] = match
+  if (!host || !name || !type || name === '.' || name === '..' || Number(raw) > 2147483647) return
+  if (!host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu.test(label))) return
+  return { host: host.toLowerCase(), target: { repo: owner + '/' + name, kind: type.toLowerCase() === 'pull' ? 'pr' : 'issue', number: Number(raw) } }
+}
+
 export type Source = { note: Note } | { checks: Check[] } | { description: true; comments?: Note[] }
 
 export function objectUrl(host: string, target: Target): string {
@@ -34,6 +47,34 @@ function visible(raw: string): string {
 function quote(raw: string, max: number, truncated = false): string {
   const text = visible(raw)
   return text ? limit('> ' + text.replaceAll('\n', '\n> ') + (truncated ? '…' : ''), max) : ''
+}
+
+/** The picker never sends a pasted URL or credentials as search keywords. */
+export function issueLookup(host: string, repo: string, term: string): { target?: Target; error?: 'badIssue' | 'differentHost' } {
+  if (/^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})|:\/\/|gh[pousr]_|github_pat_/iu.test(term)) {
+    const link = destination(term.replace(/\/$/u, ''))
+    if (!link || link.target.kind !== 'issue') return { error: 'badIssue' }
+    return link.host === host.toLowerCase() ? { target: link.target } : { error: 'differentHost' }
+  }
+  if (/^#|^\d+$/u.test(term)) {
+    const number = Number(term.replace(/^#/u, ''))
+    if (!/^#?[1-9]\d{0,9}$/u.test(term) || number > 2147483647) return { error: 'badIssue' }
+    if (repo) return { target: { repo, number, kind: 'issue' } }
+  }
+  return {}
+}
+
+/** DSH itself prefixes every line with "> " when it serializes an atomic quote. */
+export function issueQuote(t: Translate, host: string, target: Target, item: Detail) {
+  const url = objectUrl(host, target)
+  const title = limit(visible(item.title).replace(/\s+/gu, ' '), 240)
+  const excerpt = quote(item.body, 3000, item.truncated).replace(/^> ?/gmu, '')
+  const body = [title, excerpt].filter(Boolean).join('\n\n')
+  const label = 'GitHub #' + target.number
+  return {
+    text: [url, t('safety'), body].join('\n'),
+    summary: { label, title: target.repo + ' #' + target.number, detail: url, body },
+  }
 }
 
 function discussion(t: Translate, comments: Note[]): string[] {

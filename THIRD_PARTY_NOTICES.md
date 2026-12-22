@@ -1,6 +1,6 @@
 # DeepSeek Harness
 
-The layout in `client/panel.css` and the issue glyph in `client/panel.tsx` follow the task manager and RecommendationArtwork in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Host primitives and React are provided by DSH at runtime.
+The layout in `client/panel.css` and the issue glyph in `client/ui.tsx` follow the task manager and RecommendationArtwork in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Host primitives and React are provided by DSH at runtime.
 
 MIT License
 

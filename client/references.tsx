@@ -1,24 +1,12 @@
 import * as React from 'react'
 import { ReferenceChip, UserTextRun } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { Target } from '../src/contracts'
+import { destination, type Destination } from './handoff'
 import { dictionaries, type Translate } from './locales'
 
-interface Destination { host: string; target: Target }
 export interface Jump extends Destination { sessionId: string }
 const id = 'dsh-better-github.link'
 const introductions = new Set<string>(Object.values(dictionaries).flatMap(strings =>
   (['taskIssue', 'taskPr', 'taskNote', 'taskComment', 'taskCheck'] as const).map(key => strings[key])))
-
-/** Parse only a canonical GitHub object, never an arbitrary navigation address. */
-function destination(url: string): Destination | undefined {
-  if (url.length > 510 || /gh[pousr]_|github_pat_/iu.test(url)) return
-  const match = /^https:\/\/([a-z0-9.-]{1,253})\/([a-z\d][a-z\d_-]{0,99})\/([a-z\d_.-]{1,100})\/(issues|pull)\/([1-9]\d{0,9})$/iu.exec(url)
-  if (!match) return
-  const [, host, owner, name, type, raw] = match
-  if (!host || !name || !type || name === '.' || name === '..' || Number(raw) > 2147483647) return
-  if (!host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu.test(label))) return
-  return { host: host.toLowerCase(), target: { repo: owner + '/' + name, kind: type.toLowerCase() === 'pull' ? 'pr' : 'issue', number: Number(raw) } }
-}
 
 /** Registration is purely textual. No host lookups, persistence or model requests while reading messages. */
 const rule = {

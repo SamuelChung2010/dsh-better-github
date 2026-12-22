@@ -36,6 +36,13 @@ export function More({ page, refresh }: { refresh?(): void; page: { more: boolea
   </>
 }
 
+// DSH's own issue symbol from ui-schedule/RecommendationArtwork.
+export function IssueGlyph({ size }: { size: number }) {
+  return <svg viewBox="0 0 20 20" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+    <circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="1.75" fill="currentColor" stroke="none" />
+  </svg>
+}
+
 export function IconButton({ label, onClick, children, disabled }: {
   label: string; onClick(): void; children: React.ReactNode; disabled?: boolean
 }) {
@@ -62,17 +69,20 @@ export function Copy({ text, label, compact, context }: { text: string; label: s
   </Button>
 }
 
-export function Search({ value, label, change, submit, cancel, focus = false }: {
+export function Search({ value, label, change, submit, cancel, focus = false, onDown, inputRef }: {
   value: string; label: string; change(value: string): void; submit?(): void; cancel?(): void; focus?: boolean
+  onDown?(): void; inputRef?: React.RefObject<HTMLInputElement | null>
 }) {
   const t = useT()
-  const input = React.useRef<HTMLInputElement>(null)
+  const local = React.useRef<HTMLInputElement>(null)
+  const input = inputRef ?? local
   return <div className="bgh-search">
     <Input type="search" ref={input} icon={<IconSearchOutlineRegular size={14} />} aria-label={label}
       placeholder={label} value={value} onBlur={cancel} maxLength={200} data-modal-autofocus={focus || undefined}
       onChange={event => change(event.currentTarget.value)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return
+        if (event.key === 'ArrowDown' && onDown) { event.preventDefault(); onDown() }
         if (event.key === 'Enter' && submit) { event.preventDefault(); if (!event.repeat) submit() }
         if (event.key === 'Escape' && value) { event.stopPropagation(); event.preventDefault(); change('') }
       }} />

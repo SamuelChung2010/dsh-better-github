@@ -1,3 +1,8 @@
+declare module '*.svg' {
+  const dataUrl: string
+  export default dataUrl
+}
+
 /** Public subset of @deepseek-ai/dsh-client-ui-primitives in the 0.3.0-rc.4 runtime. */
 declare module '@deepseek-ai/dsh-client-ui-primitives' {
   import type { ButtonHTMLAttributes, ComponentType, InputHTMLAttributes, ReactElement, ReactNode, Ref } from 'react'

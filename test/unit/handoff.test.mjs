@@ -9,7 +9,7 @@ async function load(name) {
   const { outputFiles } = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm' })
   return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 }
-const [{ makeDraft, objectUrl }, { dictionaries }] = await Promise.all([load('handoff'), load('locales')])
+const [{ makeDraft, objectUrl, issueQuote, issueLookup }, { dictionaries }] = await Promise.all([load('handoff'), load('locales')])
 const host = 'github.example.test'
 const repo = 'Octo-Lab/Harbor'
 const issue = { kind: 'issue', number: 128, repo }
@@ -142,4 +142,33 @@ test('external text cannot register DSH session links or unrequested local file 
   assert.doesNotMatch(draft, /dsh-(?:session|plugin):|(?<!\S)@(?=\S)/iu)
   assert.match(draft, /dsh-session：foreign/u)
   assert.match(draft, /＠\.\/sample\.ts/u)
+})
+
+test('issue import recognizes numbers and same-host issue URLs without searching unsafe input', () => {
+  const url = objectUrl(host, issue)
+  for (const value of ['128', '#128', url, url + '/']) assert.deepEqual(issueLookup(host, repo, value), { target: issue })
+  assert.deepEqual(issueLookup(host, '', url), { target: issue })
+  assert.deepEqual(issueLookup(host, repo, 'keyboard focus'), {})
+  assert.equal(issueLookup('github.com', repo, url).error, 'differentHost')
+  for (const invalid of ['#0', '#-1', '#2147483648', url + '?token=x', url + '#issuecomment-45',
+    'https://user:pass@' + host + '/a/b/issues/1', 'file:///a/b/issues/1', objectUrl(host, pr),
+    'ghp_private', 'github_pat_private', url.replace('/Harbor/', '/../'), '//foo/bar/issues/1']) {
+    assert.equal(issueLookup(host, repo, invalid).error, 'badIssue')
+  }
+})
+
+test('an inline issue is bounded reference data without task instructions or hidden session links', () => {
+  const quote = issueQuote(t, host, issue, {
+    title: 'Keyboard\nfocus\u202e', body: '<!-- secret -->\n@a dsh-session://other ![ok](https://example.test/tracker)\n' + 'a\n'.repeat(4000),
+  })
+  assert.equal(quote.summary.label, 'GitHub #128')
+  assert.equal(quote.summary.title, repo + ' #128')
+  assert.equal(quote.summary.detail, objectUrl(host, issue))
+  assert.ok(quote.text.startsWith(quote.summary.detail + '\n' + t('safety')))
+  assert.ok(quote.text.endsWith(quote.summary.body))
+  assert.match(quote.summary.body, /^Keyboard focus\n\n＠a dsh-session：/u)
+  assert.doesNotMatch(quote.text, /secret|tracker|dsh-session:|\u202e|@a/u)
+  assert.ok(!quote.text.includes(t('taskIssue')))
+  assert.ok(quote.text.endsWith('…'))
+  assert.ok(quote.text.replace(/^/gmu, '> ').length <= 4096)
 })

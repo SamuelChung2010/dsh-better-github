@@ -1,6 +1,12 @@
 /** DSH supplies t and re-renders active slots on a locale change. */
 const strings = {
   panel: ['GitHub', 'GitHub'],
+  importIssue: ['导入 GitHub 议题', 'Import GitHub issue'],
+  importHint: ['在草稿中引用议题', 'Quote an issue in the draft'],
+  searchImport: ['搜索议题、输入 #编号或粘贴议题链接', 'Search issues, enter #number or paste an issue URL'],
+  badIssue: ['请输入有效的议题编号或完整的 GitHub 议题链接。', 'Enter an issue number or a full GitHub issue URL.'],
+  quoteRefused: ['当前草稿暂时无法添加引用，请稍后重试。', 'This draft cannot accept a quote right now. Try again shortly.'],
+  imported: ['已添加', 'Already added'],
   openHere: ['在 GitHub 面板中查看', 'View in GitHub panel'],
   backSession: ['返回会话', 'Back to session'],
   differentHost: ['链接与当前 GitHub 服务器不匹配。未请求该仓库。', 'This link uses a different GitHub host. No repository data was requested.'],

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { loadClient, pluginId } from '../helpers/client-host.mjs'
 
@@ -13,11 +14,16 @@ test('DSH loader receives one scoped stylesheet. No composer widget or global st
   host.activate()
   assert.deepEqual([...host.slots.keys()], ['main', 'sidebar.panellist'])
   const { entry: main } = host.slots.get('main')
-  const { entry: launcher } = host.slots.get('sidebar.panellist')
+  const { entry: launcher, component: Launcher } = host.slots.get('sidebar.panellist')
   assert.equal(launcher.id, pluginId)
   assert.equal(main.key, launcher.id)
   assert.equal(launcher.label(), 'GitHub')
   assert.equal(launcher.order, 30)
+  const icon = renderToString(createElement(Launcher, { size: 16 }))
+  assert.match(icon, /aria-hidden="true"/u)
+  assert.match(icon, /width:16px;height:16px/u)
+  assert.match(icon, /currentColor/u)
+  assert.match(icon, /data:image\/svg\+xml/u)
   host.dispose()
 })
 

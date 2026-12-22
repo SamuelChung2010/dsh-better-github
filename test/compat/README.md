@@ -26,6 +26,8 @@ node --test test/compat/installed-tools.mjs
 
 ## Windows Desktop Host
 
+启用 `BGH_DESKTOP_UI=1` 时还会验证「＋」菜单中的命令简介、导入议题和从空白草稿中移除引用。
+
 `dsh.cmd` 需要在 PATH 中。此测试使用已安装的 Windows 桌面运行时，从全新的 Profile 启动真实 Desktop Host。仅桌面 Host 子进程和可选的独立 Chromium 参与，不占用正式桌面单实例，不注册系统协议。测试中会创建临时 IPC 会话、工作区和 Fake gh 环境，并禁用 pnpm 联网。安装后的匿名访问必须失败，确认前写入次数为零，确认后只产生一条本地模拟评论。可选的 UI 检查用临时 HttpOnly Cookie 打开该实例，检查详情中实际可见的评论。
 
 ```powershell

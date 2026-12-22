@@ -186,6 +186,8 @@
 }
 
 .bgh-repos { margin: 0; }
+.bgh-dialog .bgh-repo { min-width: 0; max-width: 100%; gap: 6px; }
+.bgh-import-results { height: min(326px, 46vh); overflow-y: auto; overscroll-behavior: contain; }
 .bgh-page .bgh-direct { margin-top: 8px; align-self: flex-start; }
 .bgh-list .bgh-row, .bgh-repos .bgh-row {
   width: 100%;

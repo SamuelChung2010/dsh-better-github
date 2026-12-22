@@ -21,7 +21,7 @@ const defaults = {
   notes: { items: [{ id: 4, author: 'ren', body: 'Test the keyboard.' }], more: false },
 }
 
-async function mount(t, responses = {}, configure) {
+async function mount(t, responses = {}, configure, composer) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
   const { window } = dom, { document } = window
   const env = { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
@@ -68,7 +68,7 @@ async function mount(t, responses = {}, configure) {
     }
     if (failures[0]) throw failures[0]
   })
-  const render = () => act(async () => root.render(host.render()))
+  const render = () => act(async () => root.render(host.render(composer)))
   await render()
   const get = selector => document.querySelector(selector)
   const control = name => [...document.querySelectorAll('button')].find(el =>
@@ -409,4 +409,89 @@ test('a new comment opens the refreshed last page instead of showing the first 2
   await click('确认操作')
   assert.deepEqual(calls.filter(x => x.op === 'notes').map(x => x.page), [1, 3])
   assert.match(get('.bgh-note').textContent, /My new comment/u)
+})
+
+async function setupImport(t, responses = {}, accept = true) {
+  const quotes = []
+  const composer = {
+    sessionId: 'a', useInput: select => select({ draft: 'My existing draft' }),
+    inputActions: { insertQuote(text, summary) { quotes.push({ text, summary }); return accept } },
+  }
+  const ctx = await mount(t, responses, undefined, composer)
+  const command = ctx.host.references.get('command')
+  const run = () => act(async () => command.ui.run({ sessionId: composer.sessionId }))
+  return { ...ctx, composer, quotes, command, run }
+}
+
+test('the command targets the invoking composer, stays absent when idle and releases on unmount', async t => {
+  const { host, calls, command, get, quotes, run, click, unmount } = await setupImport(t)
+  assert.equal(command.name, 'github-issue')
+  assert.equal(command.label(), '导入 GitHub 议题')
+  assert.equal(command.description(), '在草稿中引用议题')
+  host.locale('en')
+  assert.equal(command.description(), 'Quote an issue in the draft')
+  host.locale('zh')
+  assert.equal(command.ui.kind, 'action')
+  assert.equal(command.available({ sessionId: 'b' }), false)
+  command.ui.run({ sessionId: 'b' })
+  assert.equal(get('#root').innerHTML, '')
+  assert.deepEqual(calls, [])
+  assert.equal(command.available({ sessionId: 'a' }), true)
+  await run()
+  assert.equal(calls[0].workspaceId, 'w1')
+  await click(get('.bgh-row'))
+  assert.equal(quotes.length, 1)
+  assert.equal(quotes[0].summary.body, 'Keep focus\n\nCheck the editor.')
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list', 'detail'])
+  assert.equal(get('#root').innerHTML, '')
+  assert.deepEqual(host.starts, [])
+  assert.deepEqual(host.selections, [])
+  await unmount()
+  assert.equal(command.available({ sessionId: 'a' }), false)
+})
+
+test('changing session aborts a pending import and never inserts into another draft', async t => {
+  let complete
+  const { composer, run, render, get, click, signals, quotes } = await setupImport(t, {
+    detail: () => new Promise(resolve => { complete = resolve }),
+  })
+  await run()
+  await click(get('.bgh-row'))
+  const signal = signals.at(-1)
+  assert.equal(signal.aborted, false)
+  composer.sessionId = 'b'
+  await render()
+  assert.equal(signal.aborted, true)
+  await act(async () => complete(issue))
+  assert.deepEqual(quotes, [])
+  assert.equal(get('#root').innerHTML, '')
+})
+
+test('import supports a pasted issue without a repository and never turns an invalid link into a search', async t => {
+  const { run, calls, get, input, quotes, window } = await setupImport(t, {
+    status: { ...status, workspace: { repo: null } },
+  })
+  await run()
+  const search = get('input')
+  const enter = () => act(async () => search.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  await input(search, 'https://other.example/owner/project/issues/128')
+  await enter()
+  assert.match(get('[role=alert]').textContent, /服务器/u)
+  assert.equal(calls.length, 1)
+  await input(search, 'https://github.com/owner/project/issues/128')
+  await enter()
+  assert.deepEqual(calls[1], { op: 'detail', repo: 'owner/project', number: 128, kind: 'issue' })
+  assert.equal(calls.length, 2)
+  assert.equal(quotes[0].summary.title, 'owner/project #128')
+})
+
+test('a busy editor refuses insertion without losing the picker or starting a session', async t => {
+  const { run, get, click, quotes, host } = await setupImport(t, {}, false)
+  await run()
+  await click(get('.bgh-row'))
+  assert.match(get('[role=alert]').textContent, /当前草稿/u)
+  assert.equal(quotes.length, 1)
+  assert.deepEqual(host.starts, [])
+  await click('关闭')
+  assert.equal(get('#root').innerHTML, '')
 })
