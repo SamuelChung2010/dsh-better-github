@@ -17,9 +17,14 @@
 | 安装与连接 | [已安装插件](screenshots/plugins.png) · [未登录](screenshots/connect.png) · [账号管理](screenshots/account.png) · [切换仓库](screenshots/repositories.png) |
 | 议题 | [讨论](screenshots/issue.png) · [Markdown 预览](screenshots/compose.png) · [提交前核对](screenshots/confirm.png) · [Desktop Host 确认后的评论](screenshots/desktop-host.png) |
 | PR | [创建草稿](screenshots/pull-editor.png) · [英文深色差异](screenshots/dark-diff.png) · [CI](screenshots/checks.png) · [合并风险提示](screenshots/merge.png) |
-| 在草稿中导入议题 | [命令与简介](screenshots/issue-import-menu.png) · [选择议题](screenshots/issue-picker.png) · [保留已有文字](screenshots/issue-quote.png) · [英文深色选择器](screenshots/issue-picker-dark.png) · [空白草稿添加引用](screenshots/issue-quote-dark.png) |
+| 主界面加载 | [侧栏打开 GitHub](screenshots/main-loading.png) · [切换至拉取请求](screenshots/pull-loading.png) · [进入详情](screenshots/detail-loading.png) |
+| 在草稿中导入议题 | [命令与简介](screenshots/issue-import-menu.png) · [识别工作区时输入](screenshots/issue-loading.png) · [选择议题](screenshots/issue-picker.png) · [保留已有文字](screenshots/issue-quote.png) · [英文深色选择器](screenshots/issue-picker-dark.png) · [空白草稿添加引用](screenshots/issue-quote-dark.png) |
 | Agent | [失败检查交接](screenshots/handoff.png) · [会话中的引用](screenshots/session.png) · [助手链接菜单](screenshots/url-menu.png) · [原生审批](screenshots/agent-approval.png) |
 | 窄窗口和异常 | [窄列表](screenshots/compact-issues.png) · [窄 PR](screenshots/compact-pull.png) · [空列表](screenshots/empty.png) · [网络错误](screenshots/network.png) · [写入响应丢失](screenshots/recovery.png) |
+
+## 仓库改名回归
+
+隔离工作区保留旧 `origin`。只有仓库元数据接口能识别旧路径，议题搜索只接受现名。Web 导入框和主面板均显示现名并载入议题。另用本机 gh 和回环服务器验证 GET 遇到 301 后读取目标响应的 `full_name`。未使用真实凭据或变更本机项目远程。
 
 ## 构建和自动化
 
@@ -27,22 +32,22 @@
 
 初次验收从提交 `020fb00` 独立导出源码、脚本、测试、锁文件及打包输入，起始目录没有 `node_modules/`、`dist/` 和 `lib/`。用本机 npm 缓存离线安装锁定依赖，通过前后端严格类型检查并重新构建。两份初版 tgz 的 SHA-256 逐字一致。原作者的 `LICENSE` 与上游 `1ec5132` 一致。
 
-2026-12-22 UTC 加入议题导入和命令简介后重新打包，版本保持 0.3.0。侧栏、命令菜单和插件管理页共用 `icon.svg`，前两者颜色跟随宿主。已在隔离 DSH 中查看浅色、深色和折叠侧栏，更新了 README 的两张截图。当前包共 127,839 字节，71 个文件均与工作区打包输入逐字节一致，侧栏内嵌图标与原 SVG 一致。
+2026-12-22 UTC 加入议题导入、命令简介和加载动效后重新打包，版本保持 0.3.0。侧栏、命令菜单和插件管理页共用 `icon.svg`，前两者颜色跟随宿主。已在隔离 DSH 中查看浅色、深色和折叠侧栏，更新了 README 的两张截图。当前包共 129,077 字节，71 个文件均与工作区打包输入逐字节一致，侧栏内嵌图标与原 SVG 一致。
 
 ```text
-befa55ce48fb301b6f9f618b48daf6dc69db0b98248d2f8bc2f75b8f1500222c  dsh-better-github-0.3.0.tgz
+8cb397be02f24a6985054f69a3651f549e7c454c3a54c2e2d4e1a4bc1210833e  dsh-better-github-0.3.0.tgz
 ```
 
 Windows 的 POSIX 模式位断言已由安全行为检查替代。插件只通过 gh 查询身份，不自行存取令牌。[凭据测试](../test/unit/auth-store.test.mjs)在空目录验证没有新建文件、没有向宿主索取密钥，旧版两个路径的测试凭据均未被使用或改写。另有账号变更、并发取消和失效后的新探测测试。gh 自身的系统凭据库及其回退策略仍由用户管理。
 
 | 测试 | 通过 | 实际覆盖 |
 | --- | ---: | --- |
-| `npm test` | 190/190 | 协议、权限、凭据隔离、超时与取消、分页、Git 本地传输、会话、键盘交互、错误恢复 |
-| `npm run test:e2e` | 5/5 | 独立的 Fake gh 进程，面板和 Agent 贯通，包含拒绝路径和只读模式 |
+| `npm test` | 192/192 | 协议、权限、凭据隔离、超时与取消、分页、Git 本地传输、会话、键盘交互、错误恢复 |
+| `npm run test:e2e` | 6/6 | 独立的 Fake gh 进程，面板和 Agent 贯通，包含拒绝路径和只读模式 |
 | `npm run test:compat` | 1/1 | 加载安装版的注册表、校验和调度，检查 20 个 Schema。4 种未获批准情况均无写入，允许一次执行一次 |
 | `npm run test:gh` | 1/1 | 本机 gh、空账号环境、回环 HTTP 服务。核对 GET 参数、中文、POST 标准输入 JSON、401 和 403 |
 
-上述 197 项均通过，无跳过或取消。以下宿主场景单独计数。
+上述 200 项均通过，无跳过或取消。以下宿主场景单独计数。
 
 ## 隔离宿主实测
 
@@ -52,18 +57,18 @@ Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/
 
 | 场景 | 核验内容 | 模拟写入 |
 | --- | --- | ---: |
-| `browse` | 匿名请求在启动 gh 前被拒。与原生页比较标题，按键打开搜索结果、按 Esc 恢复焦点、切换私有仓库、排序、评审、行内评论、差异、检查和 CI 交接，返回后仍在原标签 | 0 |
+| `browse` | 匿名请求在启动 gh 前被拒。与原生页比较标题，延迟模拟请求检查首次打开、切换 PR 和详情加载时的居中位置及动画，按键打开搜索结果、按 Esc 恢复焦点、切换私有仓库、排序、评审、行内评论、差异、检查和 CI 交接，返回后仍在原标签 | 0 |
 | `writes` | 议题创建、编辑、标签和负责人、评论、关闭及重开。草稿 PR 创建、编辑、评论及关闭。另一 PR 评审和压缩合并。双击预览或紧接着按 Enter 均不提交 | 11 |
 | `appearance` | 英文深色 1220 × 840 和 784 × 728，设备像素比 1.25。切换系统主题后背景随宿主从 `rgb(21, 21, 23)` 变为 `rgb(255, 255, 255)`。640 × 668 下长文本预览与放弃编辑可用，容器无横向溢出 | 0 |
 | `states` | 中文 1040 × 720，设备像素比 1.5。未登录、断网、无权限、空列表、换账号和大数据。列表从 25 项加载至 50 项，讨论跳到末页再回首批 20 条，加载 20 份文件摘要时只渲染一份补丁 | 0 |
 | `recovery` | 外部切换账号可恢复。Markdown 阻止外部图像请求，代码块内原文保留。模拟确认回包丢失，保留可复制的草稿并锁住重提，刷新后仅一条新议题 | 1 |
-| `importIssue` | 中文「＋」菜单及右侧简介、方向键、空闲零请求、拦截异主机、拒绝重复添加、移除及粘贴链接。手动发送后本地模型收到草稿和引用。英文深色 784 × 710，设备像素比 1.25，使用斜杠命令、切换私有空仓库、关键词和编号查找、删除后恢复空白 | 0 |
+| `importIssue` | 中文「＋」菜单及右侧简介、加载期间可输入、减少动态效果、前后搜索框纵坐标一致、方向键、空闲零请求、拦截异主机、拒绝重复添加、移除及粘贴链接。手动发送后本地模型收到草稿和引用。英文深色 784 × 710，设备像素比 1.25，使用斜杠命令、切换私有空仓库、关键词和编号查找、删除后恢复空白 | 0 |
 | `session` | 交接时零模型调用，主动发送后仅调用本机模型一次。用键盘打开用户消息中的 #128，通过助手链接菜单打开 PR #132，返回同一会话，不预取列表 | 0 |
 | `approvals` | 本地模型通过真实 DSH 调用 `bgh_issue_create`。原生审批卡显示账号、仓库和内容。拒绝无写入，允许一次仅写入一次 | 1 |
 | `performance` | 预热 2 轮，再连续 12 轮打开面板、查看详情、返回列表和切回自动化任务，始终只有一个 GitHub 入口 | 0 |
 | `lifecycle` | 插件管理页热停用和启用。重启后仅一个导入命令，移除后命令和侧栏入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
 
-10 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 29.04 MiB 变为 30.00 MiB，DOM 节点均为 2,314，事件监听器均为 283。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
+10 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 29.03 MiB 变为 30.02 MiB，DOM 节点均为 2,314，事件监听器均为 283。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
 
 ## 复现
 

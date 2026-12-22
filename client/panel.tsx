@@ -76,7 +76,7 @@ export function Panel(props: PanelProps) {
           <h1>{t('panel')}</h1></div>
           {access.error ? <><Notice error={access.error} retry={refresh} />
             {access.error === 'gh-missing' && <Link href="https://cli.github.com/">{t('install')}</Link>}</>
-            : status ? <Connect host={status.host} retry={refresh} /> : <Loading />}
+            : status ? <Connect host={status.host} retry={refresh} /> : <Loading main />}
         </div>}
     </main>
   </Language.Provider>
@@ -251,7 +251,7 @@ function Catalog({ nav, ctx, update, open }: {
         </Button></li>
       })}
     </ul>
-    <More page={waiting ? { ...page, loading: true } : page} refresh={ctx.refresh} />
+    <More main={!page.items.length} page={waiting ? { ...page, loading: true } : page} refresh={ctx.refresh} />
     {!waiting && !page.items.length && !page.loading && !page.error && <div className="bgh-empty">
       {filter !== 'all' || term || (state !== 'open' && state !== 'all') ? <>
         <p>{t('noResults')}</p>

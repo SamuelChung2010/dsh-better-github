@@ -1,6 +1,6 @@
 /** The sidebar owns the launcher, keyboard behavior, active state and pinning. */
 import * as React from 'react'
-import icon from '../icon.svg'
+import { GitHubIcon } from './ui'
 import { dictionaries, type Translate } from './locales'
 import { Panel, type Navigation } from './panel'
 import { installReferences, type Jump, type ReferenceContext } from './references'
@@ -23,21 +23,13 @@ interface Context extends ReferenceContext {
   effect(fn: () => () => void, label: string): unknown
 }
 
-function Launcher({ size = 16 }: { size?: number }) {
-  // Share the plugin manager artwork while following the sidebar's theme and active color.
-  return <span aria-hidden="true" style={{
-    display: 'inline-block', width: size, height: size,
-    backgroundColor: 'currentColor', mask: `url(${JSON.stringify(icon)}) center / contain no-repeat`,
-  }} />
-}
-
 export function apply(ctx: Context & ImportContext) {
   ctx.effect(() => ctx.locale.register(id, dictionaries), id + ': translations')
   const t = ctx.locale.bind(id)
   let navigation: Navigation | undefined
   let incoming: Jump | undefined
   let host = 'github.com'
-  installImport(ctx, id, t, Launcher)
+  installImport(ctx, id, t, GitHubIcon)
   installReferences(ctx, t, jump => {
     incoming = jump
     ctx.layout.selectPanel(id)
@@ -67,5 +59,5 @@ export function apply(ctx: Context & ImportContext) {
   })
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id, locale: id, order: 30, label: () => t('panel'),
-  }, Launcher))
+  }, GitHubIcon))
 }

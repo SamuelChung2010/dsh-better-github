@@ -80,33 +80,34 @@ function ImportDialog({ composer, close }: DialogProps) {
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   const status = access.value
-  if (!status?.login) return <Dialog title={t('importIssue')} close={close} small>
+  if (access.error || (status && !status.login)) return <Dialog title={t('importIssue')} close={close} small>
     {access.error ? <Notice error={access.error} retry={refresh} /> :
       status ? <Connect host={status.host} retry={refresh} /> : <Loading />}
   </Dialog>
-  return <Picker status={status} composer={composer} close={close} refresh={refresh} />
+  return <Picker key={JSON.stringify([workspaceId, revision])} status={status} composer={composer} close={close} refresh={refresh} />
 }
 
-function Picker({ status, composer, close, refresh }: DialogProps & { status: Status; refresh(): void }) {
+function Picker({ status, composer, close, refresh }: DialogProps & { status?: Status; refresh(): void }) {
   const t = useT()
-  const [repo, setRepo] = React.useState(status.workspace.repo ?? '')
+  const [selection, setRepo] = React.useState<string>()
+  const repo = selection ?? status?.workspace.repo ?? ''
   const [choosing, choose] = React.useState(false)
   const [text, setText] = React.useState('')
   const [state, filter] = React.useState<'open' | 'all' | 'closed'>('open')
   const [picked, pick] = React.useState<Target>()
   const [refused, refuse] = React.useState(false)
-  const search = useSearchTerm(text, repo + ':' + state)
+  const search = useSearchTerm(text, state)
   const { term, waiting } = search
-  const { target, error } = issueLookup(status.host, repo, term)
-  const browsing = !choosing && !waiting && !target && !error && !!repo
-  const page = usePages<'list'>(status.login!, browsing ? {
+  const { target, error } = status ? issueLookup(status.host, repo, term) : {}
+  const browsing = !!status && !choosing && !waiting && !target && !error && !!repo
+  const page = usePages<'list'>(status?.login ?? '', browsing ? {
     op: 'list', repo, kind: 'issue', filter: 'all', sort: 'updated', state, query: term,
   } : null)
   const focus = picked ?? target
-  const detail = useRead<'detail'>(status.login!, focus && !waiting && !choosing ? { op: 'detail', ...focus } : null)
+  const detail = useRead<'detail'>(status?.login ?? undefined, focus && !waiting && !choosing ? { op: 'detail', ...focus } : null)
   const draft = composer.useInput(input => input.draft)
   const imported = React.useMemo(() => new Set(draft.toLowerCase().match(/> https:\/\/[^\s]+(?=\n)/gu)), [draft])
-  const included = (item: Target) => imported.has('> ' + objectUrl(status.host, item).toLowerCase())
+  const included = (item: Target) => !!status && imported.has('> ' + objectUrl(status.host, item).toLowerCase())
   const input = React.useRef<HTMLInputElement>(null)
   const buttons = React.useRef<(HTMLButtonElement | null)[]>([])
   const rows: Entry[] = target ? detail.value ? [detail.value] : [] : page.items
@@ -126,12 +127,12 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status: St
     search.cancel()
   }
   React.useEffect(() => {
-    if (!search.submitted || waiting || page.loading || (target && !detail.value && !detail.error)) return
+    if (!status || !search.submitted || waiting || page.loading || (target && !detail.value && !detail.error)) return
     search.cancel()
     if (!picked && !page.error && rows[0] && !included(rowTarget(rows[0]))) pick(rowTarget(rows[0]))
   })
   React.useEffect(() => {
-    if (!picked || !detail.value || detail.value.number !== picked.number) return
+    if (!status || !picked || !detail.value || detail.value.number !== picked.number) return
     pick(undefined)
     if (included(picked)) return
     const quote = issueQuote(t, status.host, picked, detail.value)
@@ -139,14 +140,14 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status: St
     else refuse(true)
   }, [picked, detail.value])
 
-  if (choosing) return <RepositoryPicker status={status} current={repo} refresh={refresh}
+  if (choosing && status) return <RepositoryPicker status={status} current={repo} refresh={refresh}
     close={() => choose(false)} select={name => { setRepo(name); setText(''); choose(false) }} />
   const failed = detail.error ?? (!page.items.length && page.error)
   return <Dialog title={t('importIssue')} close={close}>
     <div className="bgh-inline">
-      <Button size="sm" className="bgh-repo" aria-label={t('switchRepo') + ' · ' + (target?.repo ?? repo)}
+      <Button size="sm" className="bgh-repo" disabled={!status} aria-label={t('switchRepo') + ' · ' + (target?.repo ?? repo)}
         onClick={() => { reset(); choose(true) }}>
-        <span>{target?.repo ?? (repo || t('chooseRepo'))}</span><IconChevronDownOutlineRegular size={12} />
+        <span>{status ? target?.repo ?? (repo || t('chooseRepo')) : t('workspace')}</span><IconChevronDownOutlineRegular size={12} />
       </Button>
       {!target && repo && <Dropdown label={t('status')} value={state} select={next => { reset(); filter(next) }}
         items={(['open', 'closed', 'all'] as const).map(id => ({ id, label: t(id) }))} />}
@@ -157,7 +158,7 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status: St
       {refused && <Notice error="quoteRefused" />}
       {error ? <Notice error={error} /> : failed ?
         <Notice error={failed} retry={retryRead(failed, detail.error ? detail.retry : page.retry, refresh)} /> :
-        waiting || picked || (target && !detail.value) ? <Loading /> :
+        !status || waiting || picked || (target && !detail.value) || (page.loading && !rows.length) ? <Loading /> :
         !repo && !target ? <p className="bgh-secondary">{t('noRepoHelp')}</p> :
         <>
           {!!rows.length && <ul className="bgh-repos">

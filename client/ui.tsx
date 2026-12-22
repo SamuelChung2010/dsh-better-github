@@ -1,4 +1,5 @@
 import * as React from 'react'
+import icon from '../icon.svg'
 import {
   Button, Input, Menu, Modal, MarkdownText, Tooltip, writeClipboard,
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
@@ -18,18 +19,29 @@ export function Notice({ error, retry }: { error: Key; retry?(): void }) {
   </div>
 }
 
-export function Loading() {
-  return <div role="status" className="bgh-message">{useT()('loading')}</div>
+export function GitHubIcon({ size = 16 }: { size?: number }) {
+  // Share the plugin manager artwork while following the host's theme and active color.
+  return <span aria-hidden="true" style={{
+    display: 'inline-block', width: size, height: size,
+    backgroundColor: 'currentColor', mask: `url(${JSON.stringify(icon)}) center / contain no-repeat`,
+  }} />
+}
+
+export function Loading({ main = false }: { main?: boolean }) {
+  return <div role="status" className={'bgh-message bgh-loading' + (main ? ' bgh-loading-main' : '')}>
+    <span aria-hidden="true" className="bgh-peek"><GitHubIcon size={main ? 32 : 22} /></span>
+    {useT()('loading')}
+  </div>
 }
 
 export function retryRead(error: Key, retry: () => void, refresh?: () => void) {
   return refresh && (error === 'account-changed' || error === 'not-connected') ? refresh : retry
 }
 
-export function More({ page, refresh }: { refresh?(): void; page: { more: boolean; load(): void; loading: boolean; error?: Key; retry(): void; incomplete?: boolean } }) {
+export function More({ page, refresh, main }: { main?: boolean; refresh?(): void; page: { more: boolean; load(): void; loading: boolean; error?: Key; retry(): void; incomplete?: boolean } }) {
   const t = useT()
   if (page.error) return <Notice error={page.error} retry={retryRead(page.error, page.retry, refresh)} />
-  if (page.loading) return <Loading />
+  if (page.loading) return <Loading main={main} />
   return <>
     {page.incomplete && <div role="status" className="bgh-message">{t('incomplete')}</div>}
     {page.more && <div className="bgh-more"><Button size="sm" variant="outline" onClick={page.load}>{t('more')}</Button></div>}

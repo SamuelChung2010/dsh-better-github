@@ -39,7 +39,7 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
 
   React.useEffect(() => { panel.current?.focus({ preventScroll: true }) }, [!!item])
   if (detail.error) return <Notice error={detail.error} retry={retryRead(detail.error, detail.retry, ctx.refresh)} />
-  if (!item) return <Loading />
+  if (!item) return <Loading main />
   const handoff = (source: Source) => {
     const draft = makeDraft(t, ctx.status.host, target, item, source)
     if (ctx.workspaceId && target.repo.toLowerCase() === ctx.status.workspace.repo?.toLowerCase()) ctx.start(ctx.workspaceId, draft)
