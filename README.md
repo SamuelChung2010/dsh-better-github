@@ -20,6 +20,8 @@ Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里
 dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"
 ```
 
+（web版把"desktop"换成"web"即可）
+
 
 ![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
 
