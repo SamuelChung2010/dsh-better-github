@@ -130,6 +130,7 @@ export type ReadRequest = {
     } & ReadParams[K];
 }[keyof ReadParams];
 export interface Status {
+    changes?: number;
     login: string | null;
     source: 'gh' | 'env' | null;
     accounts: string[];

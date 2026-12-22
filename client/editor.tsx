@@ -5,7 +5,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Detail, Target, Mutation, ReviewEvent, MergeMethod, Written, Preview } from '../src/contracts'
 import type { PanelContext } from './panel'
-import { usePages, useRead, errorOf, request } from './data'
+import { ReadCache, usePages, useRead, errorOf, request } from './data'
 import { Copy, Dialog, Dropdown, Markdown, More, Notice, Search, useT } from './ui'
 import type { Key } from './locales'
 
@@ -186,6 +186,7 @@ export function Editor({ ctx, repo, mode, close, success }: {
   const type = mode.type
   const needsTitle = type === 'newIssue' || type === 'newPull' || type === 'edit'
   const metadata = type === 'newIssue' || (type === 'edit' && mode.target.kind === 'issue')
+  const reads = React.useContext(ReadCache)
   const repoInfo = useRead<'repository'>(ctx.login, type === 'newPull' ? { op: 'repository', repo } : null)
   const base = baseTouched ? fields.base : repoInfo.value?.defaultBranch ?? ''
   const draft = { ...fields, base }
@@ -244,6 +245,7 @@ export function Editor({ ctx, repo, mode, close, success }: {
     try {
       if (preview) {
         ticket.current = undefined
+        reads?.clear() // The write may commit even if confirmation is interrupted.
         const result = await request(ctx.login, { op: 'confirm', ticket: preview.ticket }, controller.signal)
         if (!controller.signal.aborted) success(result)
       } else {

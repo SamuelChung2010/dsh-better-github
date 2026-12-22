@@ -2,6 +2,7 @@
 import * as React from 'react'
 import { GitHubIcon } from './ui'
 import { dictionaries, type Translate } from './locales'
+import { PanelMemory } from './cache'
 import { Panel, type Navigation } from './panel'
 import { installReferences, type Jump, type ReferenceContext } from './references'
 import { installImport, type ImportContext } from './import-issue'
@@ -35,10 +36,11 @@ export function apply(ctx: Context & ImportContext) {
     ctx.layout.selectPanel(id)
   }, () => ctx.layout.panelInfo.getSnapshot().activePanelId === id ? '' : host)
   ctx.slots.inject('main', () => {
+    const memory = new PanelMemory()
     const release = ctx.slots.register({
       name: 'main', key: id, locale: id,
       inject: () => ({
-        hooks: { locale: ctx.locale },
+        memory, hooks: { locale: ctx.locale },
         restore: () => navigation,
         jump: () => incoming,
         entered: (value: Jump | undefined) => { if (value === incoming) incoming = undefined },
@@ -52,6 +54,7 @@ export function apply(ctx: Context & ImportContext) {
     }, Panel)
     return () => {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId === id) ctx.layout.selectPanel(null)
+      memory.clear()
       navigation = undefined
       incoming = undefined
       release()

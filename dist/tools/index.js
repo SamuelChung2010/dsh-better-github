@@ -75,6 +75,10 @@ function guarded(runtime, tool) {
                 }
                 return failure(error, dispatched);
             }
+            finally {
+                if (dispatched)
+                    runtime.onWrite?.();
+            }
         },
     };
 }

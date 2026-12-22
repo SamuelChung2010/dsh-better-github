@@ -21,7 +21,7 @@ const defaults = {
   notes: { items: [{ id: 4, author: 'ren', body: 'Test the keyboard.' }], more: false },
 }
 
-async function mount(t, responses = {}, configure, composer) {
+async function mount(t, responses = {}, configure, composer, clock = Date) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
   const { window } = dom, { document } = window
   const env = { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
@@ -32,7 +32,7 @@ async function mount(t, responses = {}, configure, composer) {
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   }
   const calls = [], signals = [], failures = []
-  const host = loadClient({ ...env, fetch: async (path, options) => {
+  const host = loadClient({ ...env, Date: clock, fetch: async (path, options) => {
     const { login, data } = JSON.parse(options.body)
     calls.push(data)
     signals.push(options.signal)
@@ -83,8 +83,117 @@ async function mount(t, responses = {}, configure, composer) {
     setter.call(el, value)
     el.dispatchEvent(new window.Event('input', { bubbles: true }))
   })
-  return { calls, signals, get, host, click, input, unmount, render, control, document, window }
+  const leave = () => act(async () => root.render(null))
+  return { calls, signals, get, host, click, input, leave, unmount, render, control, document, window }
 }
+
+test('a warm return paints the previous list and discussion before status resolves without another content request', async t => {
+  let identity = status
+  const { calls, get, leave, render, click } = await mount(t, { status: () => identity })
+  await click(get('.bgh-row'))
+  await leave()
+  const gate = Promise.withResolvers()
+  identity = gate.promise
+  await render()
+  assert.match(get('.bgh-note').textContent, /Test the keyboard/u)
+  assert.equal(get('.bgh-loading'), null)
+  await act(async () => gate.resolve(status))
+  await click('议题')
+  assert.ok(get('.bgh-row'))
+  await leave()
+  await render()
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list', 'detail', 'notes', 'status', 'status'])
+  await click('刷新')
+  assert.deepEqual(calls.slice(-2).map(x => x.op), ['status', 'list'])
+})
+
+test('late status changes and sign-out invalidate cached content even after returning to the previous login', async t => {
+  let identity = status
+  const { calls, get, render, leave } = await mount(t, { status: () => identity })
+  await leave()
+  identity = { ...status, changes: 1 }
+  await render()
+  assert.equal(calls.filter(c => c.op === 'list').length, 2)
+  await leave()
+  identity = { ...status, login: null }
+  await render()
+  assert.equal(get('.bgh-row'), null)
+  await leave()
+  identity = status
+  await render()
+  assert.equal(calls.filter(c => c.op === 'list').length, 3)
+})
+
+test('a different workspace never paints the previous list during a pending identity lookup', async t => {
+  let identity = status
+  const { host, calls, get, leave, render } = await mount(t, { status: () => identity })
+  await leave()
+  host.sessions({ a: { id: 'a', retainedBy: { mainView: 1 } } })
+  const gate = Promise.withResolvers()
+  identity = gate.promise
+  await render()
+  assert.equal(get('.bgh-row'), null)
+  assert.equal(calls.at(-1).workspaceId, 'w1')
+  await act(async () => gate.resolve(status))
+  assert.equal(calls.filter(c => c.op === 'list').length, 2)
+})
+
+test('panel reads expire, stay scoped by query and never survive a failed identity check', async t => {
+  let clock = 0
+  class Clock extends Date { static now() { return clock } }
+  let identity = status
+  const { calls, get, render, leave, click } = await mount(t, { status: () => identity }, undefined, undefined, Clock)
+  const count = () => calls.filter(c => c.op === 'list').length
+  await click('拉取请求')
+  await click('议题')
+  assert.equal(count(), 2)
+  await leave()
+  clock += 30_001
+  await render()
+  assert.equal(count(), 3)
+  await leave()
+  identity = { ok: false, code: 'network' }
+  await render()
+  assert.equal(get('.bgh-row'), null)
+  await leave()
+  identity = status
+  await render()
+  assert.equal(count(), 4)
+})
+
+test('panel cache evicts older reads, skips oversized results and rejects late writes after invalidation', async t => {
+  const { host, leave } = await mount(t)
+  const memory = host.slots.get('main').entry.inject().memory
+  const { reads } = memory.resume('w2')
+  const generation = reads.generation
+  for (let i = 0; i < 25; i++) reads.save('page' + i, defaults.list, generation)
+  assert.equal(reads.get('page0'), undefined)
+  assert.deepEqual(reads.get('page1'), defaults.list)
+  reads.save('oversized', { ...issue, body: 'x'.repeat(1_000_001) }, generation)
+  assert.equal(reads.get('oversized'), undefined)
+  assert.deepEqual(reads.get('page24'), defaults.list)
+  await leave()
+  host.dispose()
+  assert.equal(memory.resume('w2'), undefined)
+  assert.equal(reads.get('page24'), undefined)
+  reads.save('late', defaults.list, generation)
+  assert.equal(reads.get('late'), undefined)
+})
+
+test('a changed permission scope replaces cached results and removes write controls', async t => {
+  let current = status
+  const { get, leave, render, control } = await mount(t, {
+    status: () => current,
+    list: () => current.readOnly ? { items: [], more: false } : defaults.list,
+  })
+  assert.ok(control('新建议题'))
+  await leave()
+  current = { ...status, readOnly: true, allowedActions: [] }
+  await render()
+  assert.equal(get('.bgh-row'), null)
+  assert.equal(control('新建议题'), undefined)
+  assert.match(get('main').textContent, /暂无开放中的议题/u)
+})
 
 test('opening the main panel uses the workspace retaining mainView and aborts reads on unmount', async t => {
   const { calls, signals, unmount } = await mount(t, { list: () => new Promise(() => {}) })
@@ -388,7 +497,8 @@ test('jumping to the final discussion page fetches no intermediate pages and upd
   assert.match(host.starts[0].prompt, /Page 41 comment 12/u)
   assert.doesNotMatch(host.starts[0].prompt, /Page 1 |Page 41 comment 10/u)
   await click('从头查看')
-  assert.equal(calls.at(-1).page, 1)
+  assert.match(get('.bgh-note').textContent, /Page 1 comment 1/u)
+  assert.deepEqual(calls.filter(x => x.op === 'notes').map(x => x.page), [1, 41])
 })
 
 test('a new comment opens the refreshed last page instead of showing the first 20 again', async t => {

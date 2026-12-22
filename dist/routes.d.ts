@@ -13,13 +13,15 @@ export interface Connection {
     };
 }
 interface RouteDeps {
+    changes?(): number;
+    onWrite?(): void;
     config: ResolvedConfig;
     store: AuthStore;
     /** Only resolve registered workspace ids. Never take a path from the browser. */
     workspacePath(id: string): string | undefined;
 }
 /** All route state belongs to one injection of the connection service. */
-export declare function panelRoute({ config, store, workspacePath }: RouteDeps): {
+export declare function panelRoute({ config, store, workspacePath, changes, onWrite }: RouteDeps): {
     fetch: (request: Request) => Promise<Response>;
     dispose(): void;
 };

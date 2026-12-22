@@ -693,7 +693,40 @@ async function performanceChecks() {
     assert.equal(await nav('GitHub').count(), 1)
   }
   try {
-    for (let i = 0; i < 2; i++) await cycle()
+    await cycle()
+    // Withhold the status reply so even a fast Fake gh cannot hide a full reload.
+    const gate = Promise.withResolvers()
+    const operations = []
+    const endpoint = '**/api/dsh-better-github'
+    const hold = async route => {
+      const op = route.request().postDataJSON().data.op
+      operations.push(op)
+      if (op === 'status') await gate.promise
+      await route.fallback()
+    }
+    await page.route(endpoint, hold)
+    try {
+      const start = Date.now()
+      await launch()
+      await item(128).waitFor({ timeout: 2500 })
+      const elapsed = Date.now() - start
+      assert.equal(await panel().locator('.bgh-loading').count(), 0)
+      await item(128).click()
+      await text(/侧栏的交互已提交/u).waitFor({ timeout: 2500 })
+      assert.deepEqual(operations, ['status'])
+      console.log('  warm sidebar click to row, status withheld:', elapsed, 'ms, no content fetch')
+      const done = page.waitForResponse(endpoint)
+      gate.resolve()
+      await done
+      await button('议题').click()
+      await item(128).waitFor()
+      await nav('自动化任务').click()
+      await panel().waitFor({ state: 'hidden' })
+      assert.deepEqual(operations, ['status'])
+    } finally {
+      gate.resolve()
+      await page.unroute(endpoint, hold)
+    }
     const before = await sample()
     for (let i = 0; i < 12; i++) await cycle()
     const after = await sample()

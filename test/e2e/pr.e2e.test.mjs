@@ -8,10 +8,13 @@ test('issue -> agent comment -> PR -> reviewed commit -> merge using only the is
   const ask = await invoke('bgh_issue_create', create)
   assert.equal(ask.kind, 'ask')
   assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
+  const changes = async () => (await call({ op: 'status' })).value.changes
+  assert.equal(await changes(), 0)
   const issue = await invoke('bgh_issue_create', create, true)
   assert.equal(issue.status, 'ok', JSON.stringify(issue))
   const update = await invoke('bgh_issue_update', { number: issue.number, comment: 'Investigating.', state: 'closed' }, true)
   assert.equal(update.status, 'ok', JSON.stringify(update))
+  assert.equal(await changes(), 2)
   const target = { kind: 'issue', number: issue.number, repo }
   assert.equal((await call({ op: 'detail', ...target })).value.state, 'closed')
   assert.equal((await call({ op: 'notes', ...target, page: 1, section: 'comments' })).value.items[0].body, 'Investigating.')

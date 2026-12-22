@@ -5,7 +5,8 @@ import { Button, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconCh
 import type { Kind, ListQuery, Status, Target, Written, WriteAction } from '../src/contracts'
 import type { Key, Translate } from './locales'
 import { IssueGlyph, Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
-import { useSearchTerm, usePages, useRead } from './data'
+import { PanelReads, scopeKey, type PanelMemory } from './cache'
+import { ReadCache, useSearchTerm, usePages, useRead } from './data'
 import { Account, Connect, RepositoryPicker } from './connection'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
@@ -13,6 +14,7 @@ import { Editor, type EditorMode } from './editor'
 import { useWorkspace, type Selector, type WorkspaceHooks } from './workspace'
 
 interface PanelProps extends WorkspaceHooks {
+  memory: PanelMemory
   t: Translate
   useLocale: Selector<{ active: string }>
   restore(): Navigation | undefined
@@ -57,9 +59,21 @@ export function Panel(props: PanelProps) {
   React.useLayoutEffect(() => props.entered(jump), [jump])
   const sessionId = props.useSessions(s => Object.values(s.byId).find(x => (x.retainedBy.mainView ?? 0) > 0)?.id)
   const workspaceId = useWorkspace(props, sessionId)
-  const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
+  const { memory } = props
+  const [saved] = React.useState(() => jump ? undefined : memory.resume(workspaceId))
+  const [revision, reset] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
-  const status = access.value
+  // Only resume the last panel in the same workspace, while rechecking gh live.
+  const recent = saved && saved === memory.resume(workspaceId) && !revision && !access.error ? saved : undefined
+  const status = access.value ?? recent?.status
+  const scope = status?.login ? scopeKey(workspaceId, status) : undefined
+  const reads = React.useMemo(() => recent && scope === scopeKey(workspaceId, recent.status)
+    ? recent.reads : new PanelReads(), [scope, revision])
+  React.useLayoutEffect(() => {
+    if (access.value?.login) memory.remember(workspaceId, access.value, reads)
+    else if (!recent) memory.clear()
+  }, [workspaceId, access.value, recent, reads, memory])
+  const refresh = () => { memory.clear(); reset() }
   React.useEffect(() => { if (status) props.seenHost(status.host) }, [status?.host])
   const incoming = jump && jump.sessionId === sessionId ? jump : undefined
   const mismatch = incoming && status && incoming.host !== status.host
@@ -69,8 +83,10 @@ export function Panel(props: PanelProps) {
         <header className="bgh-heading"><Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />}
           onClick={props.returnToSession}>{t('backSession')}</Button></header>
         <Notice error="differentHost" />
-      </div> : status?.login ? <Browser key={JSON.stringify([workspaceId, status.login, status.host])}
-        {...props} incoming={incoming} status={status} workspaceId={workspaceId} locale={locale} refresh={refresh} />
+      </div> : status?.login ? <ReadCache.Provider value={reads}>
+        <Browser key={scope} {...props} incoming={incoming} status={status}
+          workspaceId={workspaceId} locale={locale} refresh={refresh} />
+      </ReadCache.Provider>
         : <div className="bgh-page"><div className="bgh-heading">{incoming &&
           <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={props.returnToSession}>{t('backSession')}</Button>}
           <h1>{t('panel')}</h1></div>
@@ -99,7 +115,9 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   })
   const { repo, kind, number, login } = nav
   const [dialog, show] = React.useState<'repo' | 'account' | EditorMode>()
-  const [revision, reload] = React.useReducer((n: number) => n + 1, 0)
+  const reads = React.useContext(ReadCache)
+  const [revision, bump] = React.useReducer((n: number) => n + 1, 0)
+  const reload = () => { reads?.clear(); bump() }
   const [listRevision, syncList] = React.useState(0)
   const [visited, visit] = React.useState(!number)
   const [result, notify] = React.useState<Written>()

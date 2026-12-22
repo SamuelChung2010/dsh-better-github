@@ -108,6 +108,7 @@ export interface ReadResults {
 export type ReadRequest = { [K in keyof ReadParams]: { op: K } & ReadParams[K] }[keyof ReadParams]
 
 export interface Status {
+  changes?: number
   login: string | null
   source: 'gh' | 'env' | null
   accounts: string[]

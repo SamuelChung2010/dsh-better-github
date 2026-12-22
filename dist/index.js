@@ -17,6 +17,8 @@ export function apply(ctx, config) {
         store.dispose();
     }, name + ': subprocesses');
     const runtime = createRuntime(resolved, store, ctx, lifetime.signal);
+    let changes = 0;
+    runtime.onWrite = () => { changes++; };
     const tools = createTools(runtime);
     for (const tool of tools) {
         if (resolved.readOnly && WRITE_TOOLS.has(tool.name) && !MIXED_TOOLS.has(tool.name))
@@ -30,7 +32,7 @@ export function apply(ctx, config) {
     // lifetime, including connection replacement and plugin hot uninstallation.
     ctx.inject(['connection'], (web) => {
         const route = panelRoute({
-            config: resolved, store,
+            config: resolved, store, changes: () => changes, onWrite: runtime.onWrite,
             workspacePath: id => web.get('workspaceRegistry')?.get(id)?.path,
         });
         web.effect(() => () => route.dispose(), name + ': panel requests');

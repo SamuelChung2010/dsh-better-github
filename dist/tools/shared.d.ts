@@ -54,6 +54,7 @@ export declare function encodedSlice(text: string, budget: number, tail?: boolea
  */
 export declare function boundedResult(raw: unknown, max: number): unknown;
 export interface ToolRuntime {
+    onWrite?: () => void;
     config: ResolvedConfig;
     store: AuthStore;
     lifetime?: AbortSignal;

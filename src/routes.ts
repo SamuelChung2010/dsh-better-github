@@ -22,6 +22,8 @@ export interface Connection {
 }
 
 interface RouteDeps {
+  changes?(): number
+  onWrite?(): void
   config: ResolvedConfig
   store: AuthStore
   /** Only resolve registered workspace ids. Never take a path from the browser. */
@@ -94,7 +96,7 @@ async function parse(request: Request, signal: AbortSignal): Promise<Envelope> {
 }
 
 /** All route state belongs to one injection of the connection service. */
-export function panelRoute({ config, store, workspacePath }: RouteDeps) {
+export function panelRoute({ config, store, workspacePath, changes, onWrite }: RouteDeps) {
   const lifetime = new AbortController()
   const previews = new WritePreviews(config, store)
   let inFlight = 0
@@ -134,7 +136,7 @@ export function panelRoute({ config, store, workspacePath }: RouteDeps) {
     const local = repo && redact(repo) === repo ? repo : null
     const name = local && account.login ? await workspaceRepo(local, account.login, signal, refresh) : local
     return {
-      ...account, host: config.host, allowedActions: config.allowedActions, readOnly: config.readOnly,
+      ...account, changes: changes?.(), host: config.host, allowedActions: config.allowedActions, readOnly: config.readOnly,
       workspace: {
         repo: name,
         branch: branch && redact(branch) === branch ? branch : null,
@@ -158,7 +160,9 @@ export function panelRoute({ config, store, workspacePath }: RouteDeps) {
     const options = { host: config.host, timeoutMs: config.commandTimeoutMs, signal }
     switch (data.op) {
       case 'preview': return previews.prepare(login, data.mutation, options)
-      case 'confirm': return previews.confirm(login, data.ticket, options)
+      case 'confirm':
+        try { return await previews.confirm(login, data.ticket, options) }
+        finally { onWrite?.() }
       case 'repos': case 'repository': case 'list': case 'detail': case 'notes':
       case 'files': case 'checks': case 'labels': case 'assignees':
         return readGitHub(data, options)

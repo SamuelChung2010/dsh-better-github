@@ -77,6 +77,8 @@ function guarded(runtime: ToolRuntime, tool: ToolDefinitionLike): ToolDefinition
           return err('cancelled', 'GitHub operation cancelled.', dispatched ? 'Check remote state before retrying.' : undefined)
         }
         return failure(error, dispatched)
+      } finally {
+        if (dispatched) runtime.onWrite?.()
       }
     },
   }

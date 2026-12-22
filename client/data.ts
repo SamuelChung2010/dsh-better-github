@@ -1,5 +1,6 @@
 import * as React from 'react'
 import type { Page, PanelParams, PanelResults, ResponseData } from '../src/contracts'
+import type { PanelReads } from './cache'
 import { errorKey, type Key } from './locales'
 
 type Operation = keyof PanelParams
@@ -55,6 +56,9 @@ export async function request<K extends Operation>(login: string | undefined, da
   return payload.value as PanelResults[K]
 }
 
+export const ReadCache = React.createContext<PanelReads | undefined>(undefined)
+const cacheable = new Set<Operation>(['list', 'detail', 'notes', 'files', 'checks'])
+
 interface Load<T> { key: string; value?: T; error?: Key }
 
 /** The key includes scope and user. Old data is never painted under a new identity. */
@@ -62,18 +66,31 @@ export function useRead<K extends Operation>(login: string | undefined, data: Qu
   const [state, setState] = React.useState<Load<PanelResults[K]>>()
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0)
   const key = JSON.stringify([login, data, revision, attempt])
-  // Never resurrect stale results if the same query is revisited after a disabled interval.
+  const cache = React.useContext(ReadCache)
+  const entry = data && cache && cacheable.has(data.op) ? JSON.stringify([login, data]) : undefined
+  // Look up once per transition. Expiry alone shouldn't remove content being read.
+  const cached = React.useMemo(() => entry ? cache?.get(entry) as PanelResults[K] | undefined : undefined, [key, cache])
   if (state && state.key !== key) setState(undefined)
   React.useEffect(() => {
-    if (!data) return
+    if (!data || cached !== undefined) return
+    const generation = cache?.generation
     const controller = new AbortController()
     request<K>(login, data, controller.signal).then(
-      value => { if (!controller.signal.aborted) setState({ key, value }) },
-      error => { if (!controller.signal.aborted) setState({ key, error: errorOf(error) }) },
+      value => {
+        if (controller.signal.aborted) return
+        if (entry && generation !== undefined) cache?.save(entry, value, generation)
+        setState({ key, value })
+      },
+      error => {
+        if (controller.signal.aborted) return
+        const code = errorOf(error)
+        if (['account-changed', 'not-connected', 'forbidden', 'hostForbidden', 'not-found'].includes(code)) cache?.clear()
+        setState({ key, error: code })
+      },
     )
     return () => controller.abort()
-  }, [key])
-  return { ...(state?.key === key ? state : {}), retry }
+  }, [key, cache, cached])
+  return { ...(state?.key === key ? state : { value: cached, error: undefined }), retry }
 }
 
 /** A single page at a time, merging by stable identity to tolerate a moving search index. */
