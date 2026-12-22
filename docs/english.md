@@ -20,6 +20,8 @@ Restart DSH. Look under installed plugins and open **GitHub** in the sidebar or 
 
 ## Work with a repository
 
+- Choose **+ → Import GitHub issue** or use `/github-issue` in the composer. Switch repositories or states, type keywords or `#128`, or paste a full issue URL from the configured host. Use the arrow keys and Enter to select. Hover over the [native quote](screenshots/issue-quote-dark.png) to inspect or remove it. Your draft stays editable until you send it.
+
 - Use the repo name next to the heading to select a public or private repository. Enter an exact `owner/repo` or search by name. Switching the browsing target leaves local Git untouched.
 - Select **Issues** or **Pull requests** and use the state, assignment and sort filters. Enter `#128` to open a number, or a keyword and Enter to open a matching item. Escape clears the search.
 - Create, edit, comment, close and reopen issues. Manage labels and assignees. Use Markdown preview to read formatted text. **Preview changes** separately shows the account, target and exact fields for confirmation.

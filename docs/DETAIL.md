@@ -6,6 +6,8 @@
 
 ## Work with an agent
 
+Choose **+ → Import GitHub issue** in a conversation or use `/github-issue`. Search by keyword, enter `#128` or paste an issue URL. Select a result to add a removable quote to the current draft. You decide when to send it.
+
 **Hand off to agent** prepares an editable DSH draft. You can also start with an individual comment, review or failing check. Verify the workspace and quoted content before sending. Keep the heading and URL together to return to GitHub from the sent message.
 
 ## Publish changes

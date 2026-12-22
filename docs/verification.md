@@ -17,33 +17,36 @@
 | 安装与连接 | [已安装插件](screenshots/plugins.png) · [未登录](screenshots/connect.png) · [账号管理](screenshots/account.png) · [切换仓库](screenshots/repositories.png) |
 | 议题 | [讨论](screenshots/issue.png) · [Markdown 预览](screenshots/compose.png) · [提交前核对](screenshots/confirm.png) · [Desktop Host 确认后的评论](screenshots/desktop-host.png) |
 | PR | [创建草稿](screenshots/pull-editor.png) · [英文深色差异](screenshots/dark-diff.png) · [CI](screenshots/checks.png) · [合并风险提示](screenshots/merge.png) |
+| 在草稿中导入议题 | [命令与简介](screenshots/issue-import-menu.png) · [选择议题](screenshots/issue-picker.png) · [保留已有文字](screenshots/issue-quote.png) · [英文深色选择器](screenshots/issue-picker-dark.png) · [空白草稿添加引用](screenshots/issue-quote-dark.png) |
 | Agent | [失败检查交接](screenshots/handoff.png) · [会话中的引用](screenshots/session.png) · [助手链接菜单](screenshots/url-menu.png) · [原生审批](screenshots/agent-approval.png) |
 | 窄窗口和异常 | [窄列表](screenshots/compact-issues.png) · [窄 PR](screenshots/compact-pull.png) · [空列表](screenshots/empty.png) · [网络错误](screenshots/network.png) · [写入响应丢失](screenshots/recovery.png) |
 
 ## 构建和自动化
 
-验收日期为 2026-12-21 UTC。本机使用 PowerShell 7.7、Node.js 24.19.0、npm 11.17.0、Git 2.54.0.windows.1、gh 2.106.1、Chrome 159.0.8154.112。桌面版自带的运行时为 Node.js 24.22.3 和 pnpm 11.28.5。
+验收日期为 2026-12-21 至 2026-12-22 UTC。本机使用 PowerShell 7.7、Node.js 24.19.0、npm 11.17.0、Git 2.54.0.windows.1、gh 2.106.1、Chrome 159.0.8154.112。桌面版自带的运行时为 Node.js 24.22.3 和 pnpm 11.28.5。
 
-从本地提交 `020fb00` 独立导出源码、脚本、测试、锁文件及打包输入，起始目录没有 `node_modules/`、`dist/` 和 `lib/`。用本机 npm 缓存离线安装锁定依赖，通过前后端严格类型检查并重新构建。两份 tgz 的 SHA-256 逐字一致。包内 71 个文件，124,701 字节，无需单独安装生产依赖。构建脚本会核对完整文件清单。原作者的 `LICENSE` 与上游 `1ec5132` 一致。
+初次验收从提交 `020fb00` 独立导出源码、脚本、测试、锁文件及打包输入，起始目录没有 `node_modules/`、`dist/` 和 `lib/`。用本机 npm 缓存离线安装锁定依赖，通过前后端严格类型检查并重新构建。两份初版 tgz 的 SHA-256 逐字一致。原作者的 `LICENSE` 与上游 `1ec5132` 一致。
+
+2026-12-22 UTC 加入议题导入和命令简介后重新打包，版本保持 0.3.0。侧栏、命令菜单和插件管理页共用 `icon.svg`，前两者颜色跟随宿主。已在隔离 DSH 中查看浅色、深色和折叠侧栏，更新了 README 的两张截图。当前包共 127,839 字节，71 个文件均与工作区打包输入逐字节一致，侧栏内嵌图标与原 SVG 一致。
 
 ```text
-96538279dd0814740336d75d9607a726a2e58636260cab2cb1217e8f03f6f234  dsh-better-github-0.3.0.tgz
+befa55ce48fb301b6f9f618b48daf6dc69db0b98248d2f8bc2f75b8f1500222c  dsh-better-github-0.3.0.tgz
 ```
 
 Windows 的 POSIX 模式位断言已由安全行为检查替代。插件只通过 gh 查询身份，不自行存取令牌。[凭据测试](../test/unit/auth-store.test.mjs)在空目录验证没有新建文件、没有向宿主索取密钥，旧版两个路径的测试凭据均未被使用或改写。另有账号变更、并发取消和失效后的新探测测试。gh 自身的系统凭据库及其回退策略仍由用户管理。
 
 | 测试 | 通过 | 实际覆盖 |
 | --- | ---: | --- |
-| `npm test` | 184/184 | 协议、权限、凭据隔离、超时与取消、分页、Git 本地传输、会话、键盘交互、错误恢复 |
+| `npm test` | 190/190 | 协议、权限、凭据隔离、超时与取消、分页、Git 本地传输、会话、键盘交互、错误恢复 |
 | `npm run test:e2e` | 5/5 | 独立的 Fake gh 进程，面板和 Agent 贯通，包含拒绝路径和只读模式 |
 | `npm run test:compat` | 1/1 | 加载安装版的注册表、校验和调度，检查 20 个 Schema。4 种未获批准情况均无写入，允许一次执行一次 |
 | `npm run test:gh` | 1/1 | 本机 gh、空账号环境、回环 HTTP 服务。核对 GET 参数、中文、POST 标准输入 JSON、401 和 403 |
 
-上述 191 项均通过，无跳过或取消。以下宿主场景单独计数。
+上述 197 项均通过，无跳过或取消。以下宿主场景单独计数。
 
 ## 隔离宿主实测
 
-Windows Desktop Host 使用 `desktop` Profile 的实际安装流程、临时 IPC 和会话。匿名请求被拒，解析工作区后可读取议题。评论预览阶段写入为零，确认后产生一条模拟评论，Chromium 在同一实例的详情页看到了这条评论。关闭主机、移除插件并检查 Profile 清单通过。为避免影响日常桌面实例，没有启动单实例 Electron 外壳或注册系统协议。
+Windows Desktop Host 使用 `desktop` Profile 的实际安装流程、临时 IPC 和会话。匿名请求被拒，解析工作区后可读取议题。评论预览阶段写入为零，确认后产生一条模拟评论。Chromium 在同一实例验证了「＋」菜单简介、添加和移除原生议题引用，随后在详情页看到了已确认的评论。关闭主机、移除插件并检查 Profile 清单通过。为避免影响日常桌面实例，没有启动单实例 Electron 外壳或注册系统协议。
 
 Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/dsh.mjs)。截图时检查插件面板和弹窗中的可见按钮是否有无障碍名称。测试只对本地模拟数据计写入次数。
 
@@ -54,12 +57,13 @@ Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/
 | `appearance` | 英文深色 1220 × 840 和 784 × 728，设备像素比 1.25。切换系统主题后背景随宿主从 `rgb(21, 21, 23)` 变为 `rgb(255, 255, 255)`。640 × 668 下长文本预览与放弃编辑可用，容器无横向溢出 | 0 |
 | `states` | 中文 1040 × 720，设备像素比 1.5。未登录、断网、无权限、空列表、换账号和大数据。列表从 25 项加载至 50 项，讨论跳到末页再回首批 20 条，加载 20 份文件摘要时只渲染一份补丁 | 0 |
 | `recovery` | 外部切换账号可恢复。Markdown 阻止外部图像请求，代码块内原文保留。模拟确认回包丢失，保留可复制的草稿并锁住重提，刷新后仅一条新议题 | 1 |
+| `importIssue` | 中文「＋」菜单及右侧简介、方向键、空闲零请求、拦截异主机、拒绝重复添加、移除及粘贴链接。手动发送后本地模型收到草稿和引用。英文深色 784 × 710，设备像素比 1.25，使用斜杠命令、切换私有空仓库、关键词和编号查找、删除后恢复空白 | 0 |
 | `session` | 交接时零模型调用，主动发送后仅调用本机模型一次。用键盘打开用户消息中的 #128，通过助手链接菜单打开 PR #132，返回同一会话，不预取列表 | 0 |
 | `approvals` | 本地模型通过真实 DSH 调用 `bgh_issue_create`。原生审批卡显示账号、仓库和内容。拒绝无写入，允许一次仅写入一次 | 1 |
 | `performance` | 预热 2 轮，再连续 12 轮打开面板、查看详情、返回列表和切回自动化任务，始终只有一个 GitHub 入口 | 0 |
-| `lifecycle` | 插件管理页热停用和启用。重启后可用，移除后入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
+| `lifecycle` | 插件管理页热停用和启用。重启后仅一个导入命令，移除后命令和侧栏入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
 
-9 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 28.92 MiB 变为 29.90 MiB，DOM 节点均为 2,276，事件监听器均为 278。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
+10 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 29.04 MiB 变为 30.00 MiB，DOM 节点均为 2,314，事件监听器均为 283。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
 
 ## 复现
 

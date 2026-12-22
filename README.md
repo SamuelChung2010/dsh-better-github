@@ -1,10 +1,10 @@
 # DSH Better GitHub
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览议题和拉取请求，查看差异、评审和 CI，或把具体问题交给当前工作区的智能体。聊天输入栏保持原样。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览议题和拉取请求，查看差异、评审和 CI，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入议题。
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-![中文浅色模式下的 GitHub 议题列表，使用隔离 DSH 和模拟数据](docs/screenshots/issues.png)
+![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的议题列表](docs/screenshots/issues.png)
 
 ## 安装 0.3.0
 
@@ -22,6 +22,14 @@ dsh plugin --profile desktop add "file:D:/DSH-Better-GitHub/artifacts/dsh-better
 
 macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，例如 `dsh plugin --profile web add "file:$PWD/artifacts/dsh-better-github-0.3.0.tgz"`。本轮实际运行环境为 Windows，其他系统尚未实机验证。
 
+## 在会话里导入议题
+
+1. 在输入框点 **＋ → 导入 GitHub 议题**，或输入 `/github-issue` 选择命令。
+2. 默认列出当前工作区仓库的开放议题。可以切换仓库和状态、搜索关键词、输入 `#128`，也可以直接粘贴同一 GitHub 服务器上的完整议题链接。
+3. 点击议题，或用 ↑ ↓ 和 Enter 选择。标题、来源和正文摘录会作为原生引用加入**当前草稿**。悬停可预览或移除，原有文字保留。检查私有内容后再发送。
+
+[「＋」菜单](docs/screenshots/issue-import-menu.png) · [选择议题](docs/screenshots/issue-picker.png) · [草稿引用](docs/screenshots/issue-quote.png)
+
 ## 日常操作
 
 | 在哪里 | 可以做什么 |
@@ -37,7 +45,7 @@ macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，
 - **交接**　默认只准备草稿。正文带有来源链接、编号、描述摘录和已加载的至多两条普通评论。单条意见和 CI 使用专门的上下文。改写任务时保留相邻的对象标题和链接，可保留消息回跳。目标与工作区不一致时先预览，无可用工作区时可复制。发送后内容会进入你配置的 DSH 模型和会话记录，请先检查私有内容。
 - **写入**　表单里的「预览」展示 Markdown 效果。「预览操作」展示实际提交的账号、目标和字段。确认后才会写入。若内容冲突或确认中断，可先复制草稿再关闭刷新，核对远程状态后决定是否重试。不要重复点击提交。
 
-![英文深色模式下查看 PR 文件变更](docs/screenshots/dark-diff.png)
+![DSH 英文深色界面，GitHub 面板中展开的 PR 文件差异](docs/screenshots/dark-diff.png)
 
 ## 权限与凭据
 
