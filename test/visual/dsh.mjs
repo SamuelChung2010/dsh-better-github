@@ -753,7 +753,31 @@ async function lifecycle() {
   if (await installed.isVisible()) await installed.click()
   const mine = text(/dsh-better-github|Better GitHub/iu).first()
   if (await mine.isVisible()) await mine.scrollIntoViewIfNeeded()
-  await capture('plugins')
+  // The installed list uses a standalone image. Sample its actual rendered pixels,
+  // since an SVG with only currentColor can decode successfully and still be black.
+  const icon = page.locator('[data-plugin-package="dsh-better-github"] img').first()
+  await icon.evaluate(node => node.decode())
+  const checkIcon = async (colorScheme, name) => {
+    await page.emulateMedia({ colorScheme })
+    await capture(name)
+    const pixels = await page.evaluate(async bytes => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }))
+      const canvas = new OffscreenCanvas(image.width, image.height)
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      image.close()
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const values = []
+      for (let i = 0; i < data.length; i += 4) values.push((data[i] + data[i + 1] + data[i + 2]) / 3)
+      return { background: values[0], light: values.filter(x => x > 185).length, dark: values.filter(x => x < 70).length }
+    }, Array.from(await icon.screenshot()))
+    console.log('  installed icon', colorScheme, pixels)
+    if (colorScheme === 'dark') assert.ok(pixels.background < 70 && pixels.light >= 15)
+    else assert.ok(pixels.background > 185 && pixels.dark >= 15)
+  }
+  await checkIcon('light', 'plugins')
+  await checkIcon('dark', 'plugins-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
   const toggle = page.getByRole('switch', { name: /DSH Better GitHub/iu })
   assert.equal(await toggle.getAttribute('aria-checked'), 'true')
   await toggle.click()

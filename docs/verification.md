@@ -14,7 +14,7 @@
 
 | 流程 | 运行截图 |
 | --- | --- |
-| 安装与连接 | [已安装插件](screenshots/plugins.png) · [未登录](screenshots/connect.png) · [账号管理](screenshots/account.png) · [切换仓库](screenshots/repositories.png) |
+| 安装与连接 | [已安装插件 · 浅色](screenshots/plugins.png) · [深色](screenshots/plugins-dark.png) · [未登录](screenshots/connect.png) · [账号管理](screenshots/account.png) · [切换仓库](screenshots/repositories.png) |
 | 议题 | [讨论](screenshots/issue.png) · [Markdown 预览](screenshots/compose.png) · [提交前核对](screenshots/confirm.png) · [Desktop Host 确认后的评论](screenshots/desktop-host.png) |
 | PR | [创建草稿](screenshots/pull-editor.png) · [英文深色差异](screenshots/dark-diff.png) · [CI](screenshots/checks.png) · [合并风险提示](screenshots/merge.png) |
 | 主界面加载 | [侧栏打开 GitHub](screenshots/main-loading.png) · [切换至拉取请求](screenshots/pull-loading.png) · [进入详情](screenshots/detail-loading.png) |
@@ -32,10 +32,10 @@
 
 初次验收从提交 `020fb00` 独立导出源码、脚本、测试、锁文件及打包输入，起始目录没有 `node_modules/`、`dist/` 和 `lib/`。用本机 npm 缓存离线安装锁定依赖，通过前后端严格类型检查并重新构建。两份初版 tgz 的 SHA-256 逐字一致。原作者的 `LICENSE` 与上游 `1ec5132` 一致。
 
-2026-12-22 UTC 加入议题导入、命令简介、加载动效与主界面缓存后重新打包，版本保持 0.3.0。侧栏、命令菜单和插件管理页共用 `icon.svg`，前两者颜色跟随宿主。已在隔离 DSH 中查看浅色、深色和折叠侧栏，更新了 README 的两张截图。当前包共 130,334 字节，71 个文件均与工作区打包输入逐字节一致，侧栏内嵌图标与原 SVG 一致。
+2026-12-22 UTC 加入议题导入、命令简介、加载动效、主界面缓存和图标主题适配后重新打包，版本保持 0.3.0。侧栏、命令菜单和插件管理页共用 `icon.svg`，前两者颜色跟随宿主。已在隔离 DSH 中查看浅色、深色和折叠侧栏，更新了 README 的两张截图。当前包共 130,470 字节，71 个文件均与工作区打包输入逐字节一致，侧栏内嵌图标与原 SVG 一致。
 
 ```text
-311d15ab3f63bc0ad4ec42847b53fbe06bc928b27d7c0539b922f9a05e9aa7bc  dsh-better-github-0.3.0.tgz
+194483b2edd28d09be95c383f6a2c3bbdf6039bc5ce55e37684fb94cba478fde  dsh-better-github-0.3.0.tgz
 ```
 
 Windows 的 POSIX 模式位断言已由安全行为检查替代。插件只通过 gh 查询身份，不自行存取令牌。[凭据测试](../test/unit/auth-store.test.mjs)在空目录验证没有新建文件、没有向宿主索取密钥，旧版两个路径的测试凭据均未被使用或改写。另有账号变更、并发取消和失效后的新探测测试。gh 自身的系统凭据库及其回退策略仍由用户管理。
@@ -53,7 +53,7 @@ Windows 的 POSIX 模式位断言已由安全行为检查替代。插件只通�
 
 Windows Desktop Host 使用 `desktop` Profile 的实际安装流程、临时 IPC 和会话。匿名请求被拒，解析工作区后可读取议题。评论预览阶段写入为零，确认后产生一条模拟评论。Chromium 在同一实例验证了「＋」菜单简介、添加和移除原生议题引用，随后在详情页看到了已确认的评论。关闭主机、移除插件并检查 Profile 清单通过。为避免影响日常桌面实例，没有启动单实例 Electron 外壳或注册系统协议。
 
-Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/dsh.mjs)。截图时检查插件面板和弹窗中的可见按钮是否有无障碍名称。测试只对本地模拟数据计写入次数。
+隔离 Web 和 Desktop Host 使用本地图标修复包。全套[场景脚本](../test/visual/dsh.mjs)使用首轮构建。最终打包只删除了 SVG 末尾多余的一个换行符，逐文件核对差异仅涉及图标及其内嵌编码。最终包重测了 `lifecycle`，明暗主题下的图标像素计数均与首轮一致。截图时检查插件面板和弹窗中的可见按钮是否有无障碍名称。测试只对本地模拟数据计写入次数。
 
 | 场景 | 核验内容 | 模拟写入 |
 | --- | --- | ---: |
@@ -66,9 +66,9 @@ Web 使用 `web` Profile 安装同一 tgz，运行[场景脚本](../test/visual/
 | `session` | 交接时零模型调用，主动发送后仅调用本机模型一次。用键盘打开用户消息中的 #128，通过助手链接菜单打开 PR #132，返回同一会话，不预取列表 | 0 |
 | `approvals` | 本地模型通过真实 DSH 调用 `bgh_issue_create`。原生审批卡显示账号、仓库和内容。拒绝无写入，允许一次仅写入一次 | 1 |
 | `performance` | 第二轮延迟返回账号状态，验证已有列表和讨论可用、没有内容请求和加载提示。再连续 12 轮打开面板、查看详情、返回列表和切回自动化任务，始终只有一个 GitHub 入口 | 0 |
-| `lifecycle` | 插件管理页热停用和启用。重启后仅一个导入命令，移除后命令和侧栏入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
+| `lifecycle` | 已安装列表切换浅色和深色时实测图标像素。浅色下检测到 182 个深色像素，深色下检测到 193 个浅色像素。热停用和启用。重启后仅一个导入命令，移除后命令和侧栏入口消失且路由返回 404。重装后按 README 添加只读配置，写按钮消失，直接请求预览也被拒绝 | 0 |
 
-10 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。切回面板时，测试暂扣实时状态响应，从发起侧栏点击到议题首行可见，本地安装包单次测得 60 ms。打开已访问的详情并显示评论，全程只有一个 `status` 请求。该数字包括浏览器自动化开销，不代表首次加载或真实 GitHub 网络耗时。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 28.68 MiB 变为 29.50 MiB，DOM 节点均为 2,150，事件监听器均为 406。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
+10 个场景全部通过。面板内静置 1.25 秒和切出后静置 1.8 秒均未再启动 gh。切回面板时，测试暂扣实时状态响应，从发起侧栏点击到议题首行可见，本地安装包单次测得 62 ms。打开已访问的详情并显示评论，全程只有一个 `status` 请求。该数字包括浏览器自动化开销，不代表首次加载或真实 GitHub 网络耗时。12 轮切换前后主动回收，整个 DSH 页面的 JS 堆使用量从 29.10 MiB 变为 29.92 MiB，DOM 节点均为 2,320，事件监听器均为 283。该结果仅用于识别反复挂载时的明显退化，无法推断长时间运行或插件独立的内存占用。
 
 ## 复现
 
