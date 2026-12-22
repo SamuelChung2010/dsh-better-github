@@ -482,6 +482,8 @@ async function importIssue() {
   const row = () => dialog().locator('.bgh-row').filter({ hasText: '#128 ·' })
   await row().waitFor()
   await fits()
+  await button('切换仓库 · octo-lab/harbor').waitFor()
+  assert.ok(!(await h.fake.calls()).some(c => c.target.startsWith('search/issues') && c.target.includes('old-harbor')))
   await capture('issue-picker')
   const search = () => dialog().getByRole('searchbox')
   assert.equal(await search().evaluate(el => document.activeElement === el), true)

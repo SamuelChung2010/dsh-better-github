@@ -1,4 +1,4 @@
-import { GhError, isLogin, redact } from './gh.js';
+import { GhError, ghApi, isLogin, isRepository, redact } from './gh.js';
 import { readWorkspace } from './git.js';
 import { readGitHub } from './reads.js';
 import { WritePreviews } from './writes.js';
@@ -81,6 +81,31 @@ export function panelRoute({ config, store, workspacePath }) {
     const lifetime = new AbortController();
     const previews = new WritePreviews(config, store);
     let inFlight = 0;
+    // Git remotes can outlive a rename. The repository endpoint follows GitHub's
+    // redirect, whereas the search qualifier requires the current full_name.
+    let lastRepo;
+    async function workspaceRepo(remote, login, signal, refresh = false) {
+        if (!refresh && lastRepo?.login === login && lastRepo.remote === remote && lastRepo.until > Date.now()) {
+            return lastRepo.name;
+        }
+        lastRepo = undefined;
+        try {
+            const data = await ghApi('repos/' + remote, {
+                host: config.host, timeoutMs: Math.min(config.commandTimeoutMs, 6000), signal,
+            });
+            const name = data?.full_name;
+            if (name && isRepository(name) && redact(name) === name) {
+                lastRepo = { login, remote, name, until: Date.now() + 60_000 };
+                return name;
+            }
+        }
+        catch (error) {
+            if (signal.aborted || (error instanceof GhError && error.code === 'cancelled'))
+                throw error;
+            // Metadata is optional. Keep the repository switcher usable when offline.
+        }
+        return remote;
+    }
     async function status(data, signal) {
         const { workspaceId, refresh } = data;
         if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.length > 256))
@@ -91,10 +116,12 @@ export function panelRoute({ config, store, workspacePath }) {
             path ? readWorkspace(path, signal, config.host) : undefined,
         ]);
         const { repo = null, branch = null, remote = null } = checkout ?? {};
+        const local = repo && redact(repo) === repo ? repo : null;
+        const name = local && account.login ? await workspaceRepo(local, account.login, signal, refresh) : local;
         return {
             ...account, host: config.host, allowedActions: config.allowedActions, readOnly: config.readOnly,
             workspace: {
-                repo: repo && redact(repo) === repo ? repo : null,
+                repo: name,
                 branch: branch && redact(branch) === branch ? branch : null,
                 remote: remote && redact(remote) === remote ? remote : null,
             },
@@ -158,7 +185,7 @@ export function panelRoute({ config, store, workspacePath }) {
     }
     return {
         fetch,
-        dispose() { lifetime.abort(); previews.dispose(); },
+        dispose() { lifetime.abort(); lastRepo = undefined; previews.dispose(); },
     };
 }
 //# sourceMappingURL=routes.js.map

@@ -24,6 +24,10 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
   const search = '/search/issues?' + query
   const create = '/repos/octo-lab/harbor/issues'
   const paths = new Map([[search, 200], [create, 201], ['/unauthorized', 401], ['/forbidden', 403]])
+  const oldRepo = '/repos/octo-lab/old-harbor'
+  const current = '/repositories/42'
+  paths.set(oldRepo, 301)
+  paths.set(current, 200)
   const requests = []
   let blocked = false
   const server = createServer(async (req, res) => {
@@ -38,7 +42,9 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
     for await (const chunk of req) body += chunk
     requests.push({ method: req.method, url: req.url, type: req.headers['content-type'], body })
     const status = paths.get(req.url)
+    if (req.url === oldRepo) return res.writeHead(301, { Location: current }).end()
     res.writeHead(status, { 'Content-Type': 'application/json' })
+    if (req.url === current) return res.end(JSON.stringify({ full_name: 'octo-lab/harbor' }))
     res.end(JSON.stringify(status >= 400 ? { message: 'Fixture rejected' } : { local: true }))
   })
   server.on('connect', (_, socket) => {
@@ -50,7 +56,7 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
   t.after(() => server.close())
   const origin = 'http://' + ip + ':' + server.address().port
   // Fresh home, no inherited login, agent, proxy, certificate or git configuration.
-  // Numeric loopback destinations need no hostname lookup. The server never redirects.
+  // Numeric loopback destinations need no hostname lookup. The fixture redirects only to a relative path on this loopback server.
   const profile = {
     PATH: dirname(gh), SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
     HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir, TMP: dir, TEMP: dir, TMPDIR: dir,
@@ -104,6 +110,10 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
     assert.notEqual(result.code, 0)
     assert.ok(result.stderr.includes('HTTP ' + paths.get(path)), 'Expected the HTTP status on stderr')
   }
+  const renamed = await request(oldRepo)
+  assert.equal(renamed.code, 0)
+  assert.equal(JSON.parse(renamed.stdout).full_name, 'octo-lab/harbor')
+  assert.deepEqual(requests.slice(-2).map(r => r.url), [oldRepo, current])
   assert.equal(requests.length, paths.size)
   assert.equal(blocked, false, 'Unexpected proxy or outbound request')
 })

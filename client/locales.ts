@@ -193,6 +193,7 @@ const strings = {
   'rate-limit': ['已达到 GitHub 请求上限，请稍后重试。', 'GitHub rate limit reached. Try again later.'],
   expired: ['确认已过期，请重新预览。', 'Confirmation expired. Preview the operation again.'],
   stale: ['内容已改变或暂时无法合并，请刷新后核对。', 'The item changed or cannot be merged. Refresh and review it.'],
+  searchRejected: ['搜索失败，请检查仓库名称、访问权限或搜索条件。', 'Search failed. Check the repository name, access and search terms.'],
   validation: ['请检查标题、正文、仓库和分支等字段。', 'Check the submitted fields, including title, repository and branches.'],
   'too-large': ['提交内容过长，请缩短后重试。', 'Shorten the submitted content and try again.'],
   'output-limit': ['响应过大，请缩小范围或在 GitHub 中查看。', 'Response too large. Narrow the request or open GitHub.'],

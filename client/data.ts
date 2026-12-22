@@ -46,7 +46,12 @@ export async function request<K extends Operation>(login: string | undefined, da
     if (error instanceof PanelError) throw error
     throw new PanelError(uncertain ? 'unknown-result' : 'transport')
   }
-  if (!payload.ok) throw new PanelError(errorKey(payload.code))
+  if (!payload.ok) {
+    if (payload.code === 'validation' && (data.op === 'list' || data.op === 'repos')) {
+      throw new PanelError('searchRejected')
+    }
+    throw new PanelError(errorKey(payload.code))
+  }
   return payload.value as PanelResults[K]
 }
 

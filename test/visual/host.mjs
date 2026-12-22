@@ -52,7 +52,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
   const { stdout } = await execute('gh', ['--version'], opts)
   if (!stdout.includes('harbor-fixture')) throw new Error('Fake gh is not first on PATH.')
   await execute('git', ['init', '--initial-branch=feat/session-search'], opts)
-  await execute('git', ['remote', 'add', 'origin', 'https://github.com/octo-lab/harbor.git'], opts)
+  await execute('git', ['remote', 'add', 'origin', 'https://github.com/octo-lab/old-harbor.git'], opts)
   const patch = join(base, 'visual.yml')
   await writeFile(patch, JSON.stringify([
     { id: 'workspace-controller', config: { documentsDirectory: docs } },

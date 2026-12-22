@@ -495,3 +495,10 @@ test('a busy editor refuses insertion without losing the picker or starting a se
   await click('关闭')
   assert.equal(get('#root').innerHTML, '')
 })
+
+test('a rejected issue search never shows mutation field advice', async t => {
+  const { run, get } = await setupImport(t, { list: { ok: false, code: 'validation' } })
+  await run()
+  assert.match(get('[role=alert]').textContent, /仓库名称、访问权限或搜索条件/u)
+  assert.doesNotMatch(get('[role=alert]').textContent, /标题|分支/u)
+})

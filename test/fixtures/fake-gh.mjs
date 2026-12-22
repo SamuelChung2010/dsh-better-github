@@ -181,6 +181,8 @@ function graphql(state, request) {
 }
 
 function read(state, path, params) {
+  // Only the repository metadata endpoint recognizes the pre-rename URL.
+  if (path === 'repos/octo-lab/old-harbor') path = 'repos/octo-lab/harbor'
   if (path === 'user') return { login: state.login, name: 'Lin', html_url: 'https://github.com/' + state.login, public_repos: 2 }
   if (path === 'user/orgs') return [{ login: 'octo-lab' }]
   if (path === 'user/repos') return page(state.repositories.map(metadata), params)
