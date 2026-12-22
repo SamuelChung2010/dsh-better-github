@@ -1,5 +1,5 @@
 /** Decode GitHub responses at the boundary. Only the fields used by the panel cross it. */
-import type { Change, Check, Detail, Entry, Kind, Note, Repository, Target } from './contracts.js'
+import type { Change, Check, Detail, Entry, Kind, Note, Release, Repository, Target } from './contracts.js'
 import { GhError, isLogin, isRepository, redact } from './gh.js'
 
 import { matchesRepository, matchesTarget } from './tools/targets.js'
@@ -141,6 +141,42 @@ function checkLink(raw: unknown): string | undefined {
     const url = new URL(raw)
     if (url.protocol === 'https:' && !url.username && !url.password) return url.href
   } catch { /* A broken third-party CI link should not hide the check itself. */ }
+}
+
+/** Only expose links under this repository's release pages, never signed asset URLs. */
+function releaseLink(raw: unknown, root: string) {
+  const url = checkLink(raw)
+  if (!url || !url.toLowerCase().startsWith(root.toLowerCase()) || /[?#]/u.test(url)) return
+  try {
+    const path = decodeURIComponent(url.slice(root.length))
+    if (/[\\\p{Cc}\p{Cf}]/u.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')
+      || redact(path) !== path || path.includes('[REDACTED]')) return
+    return { url, path }
+  } catch { /* Ignore malformed escapes. */ }
+}
+
+export function release(data: Row, root: string): Release {
+  if (typeof data.draft !== 'boolean' || typeof data.prerelease !== 'boolean') malformed()
+  const tag = text(data.tag_name ?? '')
+  const link = releaseLink(data.html_url, root)
+  // GitHub may assign a temporary URL to an unpublished draft without a final tag.
+  if (!link || (link.path !== 'tag/' + tag && !(data.draft && /^tag\/untagged-[\w-]+$/u.test(link.path)))) wrongTarget()
+  const date = text(data.published_at ?? data.created_at)
+  if (!Number.isFinite(Date.parse(date))) malformed()
+  const files = rows(data.assets)
+  const assets: Release['assets'] = []
+  for (const file of files.slice(0, 50)) {
+    const download = releaseLink(file.browser_download_url, root)
+    const name = text(file.name)
+    if (!download || name.includes('/') || download.path !== 'download/' + tag + '/' + name) continue
+    assets.push({ name, size: count(file.size), url: download.url })
+  }
+  return {
+    id: count(data.id, 1), tag, name: text(data.name ?? ''), date,
+    author: data.author == null ? '' : login(row(data.author)),
+    draft: data.draft, prerelease: data.prerelease, ...excerpt(data.body, 16_000),
+    assets, assetCount: files.length, url: link.url,
+  }
 }
 
 export function check(data: Row): Check {

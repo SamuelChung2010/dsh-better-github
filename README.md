@@ -1,10 +1,10 @@
 # DSH Better GitHub
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览议题和拉取请求，查看差异、评审和 CI，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入议题。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览 Issue 和 PR，查看代码差异、评审、CI 和 Release，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入 Issue。
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的议题列表](docs/screenshots/issues.png)
+![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
 
 ## 安装 0.3.0
 
@@ -22,23 +22,24 @@ dsh plugin --profile desktop add "file:D:/DSH-Better-GitHub/artifacts/dsh-better
 
 macOS 或 Linux 上有 `dsh` 命令时，在项目根目录使用绝对路径，例如 `dsh plugin --profile web add "file:$PWD/artifacts/dsh-better-github-0.3.0.tgz"`。本轮实际运行环境为 Windows，其他系统尚未实机验证。
 
-## 在会话里导入议题
+## 在会话里导入 Issue
 
-1. 在输入框点 **＋ → 导入 GitHub 议题**，或输入 `/github-issue` 选择命令。
-2. 弹窗打开后即可输入，无需等待列表。默认列出当前工作区仓库的开放议题。可以切换仓库和状态、搜索关键词、输入 `#128`，也可以直接粘贴同一 GitHub 服务器上的完整议题链接。
-3. 点击议题，或用 ↑ ↓ 和 Enter 选择。标题、来源和正文摘录会作为原生引用加入**当前草稿**。悬停可预览或移除，原有文字保留。检查私有内容后再发送。
+1. 在输入框点 **＋ → 导入 GitHub Issue**，或输入 `/github-issue` 选择命令。
+2. 弹窗打开后即可输入，无需等待列表。默认列出当前工作区仓库的开放 Issue。可以切换仓库和状态、搜索关键词、输入 `#128`，也可以直接粘贴同一 GitHub 服务器上的完整 Issue 链接。
+3. 点击 Issue，或用 ↑ ↓ 和 Enter 选择。标题、来源和正文摘录会作为原生引用加入**当前草稿**。悬停可预览或移除，原有文字保留。检查私有内容后再发送。
 
-[「＋」菜单](docs/screenshots/issue-import-menu.png) · [选择议题](docs/screenshots/issue-picker.png) · [草稿引用](docs/screenshots/issue-quote.png)
+[「＋」菜单](docs/screenshots/issue-import-menu.png) · [选择 Issue](docs/screenshots/issue-picker.png) · [草稿引用](docs/screenshots/issue-quote.png)
 
 ## 日常操作
 
 | 在哪里 | 可以做什么 |
 | --- | --- |
 | 标题栏 | 查看当前账号和仓库。浏览有权限的公开、私有仓库，按名称搜索或直接输入 `owner/name`。通过登录、切换和退出命令管理本机 gh，然后点「刷新」。 |
-| 议题 | 搜索和排序，筛选开放、已关闭、我创建的、指派给我的议题。阅读讨论，创建、编辑、评论、关闭、重新打开，选择和移除标签与负责人。支持 Markdown 编辑和预览。 |
-| 拉取请求 | 筛选待我评审、已合并等状态。创建普通或草稿 PR，编辑标题和描述、评论、关闭、重新打开。来源分支需要已推送，允许 `owner:branch`。 |
+| Issue | 搜索和排序，筛选 Open、Closed、我创建的、指派给我的 Issue。阅读讨论，创建、编辑、评论、关闭、重新打开，选择和移除标签与负责人。支持 Markdown 编辑和预览。 |
+| PR | 筛选待我评审、Merged 等状态。创建普通或草稿 PR，编辑标题和描述、评论、关闭、重新打开。来源分支需要已推送，允许 `owner:branch`。 |
 | PR 详情 | 分页查看讨论、评审、行内意见、可折叠文件差异和检查。提交评论、批准或请求修改。按仓库规则选择压缩、普通或变基合并。行级评审的提交由 `bgh_pr_review` 提供。 |
-| 智能体 | 交接议题、PR、单条评论、行内意见或失败的检查。发送前可改写草稿。从已发送的引用或助手链接菜单回到 GitHub，查看后返回原会话。 |
+| Release | [浏览版本和附件](docs/screenshots/releases.png)，按标题、标签或状态筛选已加载的版本。展开查看 Markdown 发布说明，复制标签或链接，打开 GitHub 附件。发布、编辑和删除仍在 GitHub 完成。 |
+| 智能体 | 交接 Issue、PR、单条评论、行内意见或失败的检查。发送前可改写草稿。从已发送的引用或助手链接菜单回到 GitHub，查看后返回原会话。 |
 
 - **切回 GitHub**　在同一工作区，30 秒内可以直接显示最近看过的列表、详情、评论、文件和检查。插件在后台重新核对账号和工作区。若在终端切换了账号，核对完成前可能短暂显示上次的内容。点「刷新」可以立即跳过缓存。数据仅在当前窗口内存中复用。
 - **定位**　在对应列表输入 `#128` 并按 Enter 直接打开。输入关键词后按 Enter 打开首条结果。Esc 清除搜索，详情初始焦点下按 Esc 返回列表。列表保留筛选条件，按需加载下一页。长讨论可跳到末页查看最近评论。

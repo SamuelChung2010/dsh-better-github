@@ -56,7 +56,7 @@ test('the native gate localizes clear action, account, destination and changed f
   assert.equal(decision.kind, 'ask')
   assert.match(decision.reason, /@octocat.*github\.com.*Create issue.*octo-lab\/harbor.*UI feedback.*bug/u)
   assert.ok(decision.reason.includes('fix\\nnotes'))
-  assert.match(decision.displayReason.zh, /创建议题.*设置负责人/u)
+  assert.match(decision.displayReason.zh, /创建 Issue.*设置负责人/u)
   assert.equal(decision.displayReason.en, decision.reason)
   assert.equal(host.reads().length, 0)
   const result = await host.run(call)

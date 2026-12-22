@@ -39,13 +39,13 @@ export function writeDenied(config: ResolvedConfig, tool: string): string | unde
 }
 
 const VERBS: Record<string, [string, string]> = {
-  bgh_pr_create: ['Create pull request', '创建拉取请求'],
-  bgh_pr_update: ['Update pull request', '更新拉取请求'],
-  bgh_pr_review: ['Review pull request', '评审拉取请求'],
-  bgh_pr_comment: ['Comment on pull request', '评论拉取请求'],
-  bgh_pr_merge: ['Merge pull request', '合并拉取请求'],
-  bgh_issue_create: ['Create issue', '创建议题'],
-  bgh_issue_update: ['Update issue', '更新议题'],
+  bgh_pr_create: ['Create pull request', '创建 PR'],
+  bgh_pr_update: ['Update pull request', '更新 PR'],
+  bgh_pr_review: ['Review pull request', '评审 PR'],
+  bgh_pr_comment: ['Comment on pull request', '评论 PR'],
+  bgh_pr_merge: ['Merge pull request', '合并 PR'],
+  bgh_issue_create: ['Create issue', '创建 Issue'],
+  bgh_issue_update: ['Update issue', '更新 Issue'],
   bgh_push_files: ['Commit files', '提交文件'],
   bgh_git_push: ['Push commit', '推送提交'],
   bgh_workflow: ['Run GitHub Actions', '运行 GitHub Actions'],

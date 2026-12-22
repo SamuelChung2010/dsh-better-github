@@ -45,6 +45,8 @@ test('read requests validate every operation and parameter before using a transp
   const requests = [
     null, [], {}, { op: 'constructor' }, { op: '__proto__' }, { op: 'raw', path: 'user' },
     { op: 'labels', page: 1 }, { op: 'assignees', repo, page: 0 },
+    { op: 'releases', repo, page: 0 }, { op: 'releases', repo, page: 1001 },
+    { op: 'releases', repo, page: 1, method: 'POST' }, { op: 'releases', repo: '../widgets', page: 1 },
     { op: 'repository', repo: 'owner/..' }, { op: 'repository', repo: 'aa/b?page=4' },
     { op: 'repos', page: 1, query: ['x'] }, { op: 'repos', page: 2, query: repo },
     { op: 'detail', ...issue, kind: 'pull' }, { op: 'detail', ...pr, number: '42' },
@@ -59,6 +61,66 @@ test('read requests validate every operation and parameter before using a transp
   ]
   for (const request of requests) await assert.rejects(client.read(request), { name: 'GhError', code: 'validation' })
   assert.deepEqual(client.calls, [])
+})
+
+const releases = { op: 'releases', repo, page: 2 }
+const releaseBase = 'https://github.example.org/Sample/widgets/releases/'
+const asset = { name: 'app.zip', size: 4096, browser_download_url: releaseBase + 'download/v1/app.zip' }
+const release = {
+  id: 123, name: 'Version 1', tag_name: 'v1', html_url: releaseBase + 'tag/v1', assets: [asset],
+  draft: false, prerelease: true, body: 'Notes', created_at: '2026-10-01T00:00:00Z', published_at: stamp,
+  author: { login: 'lin', email: 'private' }, upload_url: 'private',
+}
+
+test('releases use one bounded GET and only project display fields, including draft fallbacks', async () => {
+  const client = fake(Array(10).fill(release))
+  const page = await client.read(releases)
+  assert.deepEqual(client.calls, ['repos/sample/widgets/releases?per_page=10&page=2'])
+  assert.equal(page.more, true)
+  assert.deepEqual(page.items[0], {
+    id: 123, name: 'Version 1', tag: 'v1', url: release.html_url, author: 'lin', date: stamp,
+    draft: false, prerelease: true, body: 'Notes', truncated: false, assetCount: 1,
+    assets: [{ name: 'app.zip', size: 4096, url: asset.browser_download_url }],
+  })
+  const draft = { ...release, name: null, tag_name: null, html_url: releaseBase + 'tag/untagged-234',
+    author: null, draft: true, published_at: null, body: null, assets: [] }
+  const result = await fake([draft]).read(releases)
+  assert.equal(result.more, false)
+  assert.deepEqual(result.items[0], {
+    id: 123, name: '', tag: '', url: draft.html_url, author: '', date: draft.created_at,
+    draft: true, prerelease: true, body: '', truncated: false, assetCount: 0, assets: [],
+  })
+  assert.deepEqual(await fake([]).read(releases), { items: [], more: false })
+  await assert.rejects(fake(Array(11).fill(release)).read(releases), { code: 'gh-bad-json' })
+})
+
+test('release pages cannot advertise other repositories, credentials or untrusted asset URLs', async () => {
+  const bad = [
+    'https://example.org/Sample/widgets/releases/', 'http://github.example.org/Sample/widgets/releases/',
+    'https://user@github.example.org/Sample/widgets/releases/', 'https://github.example.org/Sample/other/releases/',
+    releaseBase + '%2e%2e/', releaseBase + '%5c/', releaseBase + '%2F/',
+  ]
+  for (const root of bad) {
+    await assert.rejects(fake([{ ...release, html_url: root + 'tag/v1' }]).read(releases), { code: 'conflict' })
+  }
+  const urls = [...bad.map(root => root + 'download/v1/app.zip'), asset.browser_download_url + '?sig=private',
+    releaseBase + 'download/v2/app.zip', releaseBase + 'download/v1/other.zip', 'javascript:alert(1)']
+  const assets = [asset, ...urls.map(browser_download_url => ({ ...asset, browser_download_url }))]
+  const page = await fake([{ ...release, assets }]).read(releases)
+  assert.equal(page.items[0].assetCount, assets.length)
+  assert.deepEqual(page.items[0].assets, [{ name: 'app.zip', size: 4096, url: asset.browser_download_url }])
+})
+
+test('release notes and assets have hard limits, preserving slash tags and encoded filenames', async () => {
+  const file = { ...asset, name: '桌面.zip', browser_download_url: releaseBase + 'download/sdk%2Fv1/%E6%A1%8C%E9%9D%A2.zip' }
+  const result = await fake([{ ...release, tag_name: 'sdk/v1', html_url: releaseBase + 'tag/sdk/v1',
+    assets: Array(51).fill(file), body: 'a'.repeat(15999) + '🌿' }]).read(releases)
+  const item = result.items[0]
+  assert.equal(item.truncated, true)
+  assert.equal(item.body, 'a'.repeat(15999))
+  assert.equal(item.assetCount, 51)
+  assert.equal(item.assets.length, 50)
+  assert.equal(item.assets[0].url, file.browser_download_url)
 })
 
 test('repository discovery uses the signed-in account, direct lookup or a bounded name search', async () => {

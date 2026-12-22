@@ -204,6 +204,25 @@ function read(state, path, params) {
   }
   const { repo, data, section, item, suffix } = lookup(state, path)
   if (!section) return metadata(repo)
+  if (section === 'releases') {
+    if (repo.full_name !== 'octo-lab/harbor') return []
+    const items = ['v2.1.0-beta.1', 'v2.0.1', 'v2.0.0', 'v1.9.2', 'v1.9.1', 'v1.9.0',
+      'v1.8.0', 'v1.7.0', 'v1.6.0', 'v1.5.0', 'v1.4.0'].map((tag, i) => {
+      const root = 'https://github.com/' + repo.full_name + '/releases/'
+      const date = new Date(Date.UTC(2026, 11, 12 - i)).toISOString()
+      const draft = i === 3
+      return {
+        id: 51 - i, name: ['工作区同步预览', '修复键盘导航与窗口焦点', '会话搜索与快捷操作', '维护更新'][i] ?? tag,
+        tag_name: tag, author: { login: i % 2 ? 'lin' : 'mira' }, created_at: date, published_at: draft ? null : date,
+        draft, prerelease: !i, html_url: root + 'tag/' + tag,
+        body: i === 1 ? '修复了从搜索结果返回后焦点丢失的问题。\n\n- 支持使用 Esc 返回列表。\n- 修复了窄窗口下的标题截断。' : 'Improved navigation.',
+        assets: draft ? [] : ['harbor-' + tag + '.tgz', 'SHA256SUMS'].map((name, index) => ({
+          name, size: index ? 93 : 2097152, browser_download_url: root + 'download/' + tag + '/' + name,
+        })),
+      }
+    })
+    return page(items, params)
+  }
   if (section === 'labels') return page(data.labels.map(name => ({ name })), params)
   if (section === 'assignees') return page(data.assignees.map(login => ({ login })), params)
   if (!item) fail()

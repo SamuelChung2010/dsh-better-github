@@ -113,12 +113,19 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
     await page.goto(url)
     await page.getByRole('navigation').first().waitFor()
     const next = page.getByRole('button', { name: /^(继续|Continue)$/u }).first()
+    // First-run disclosure may arrive after the sidebar on a busy Windows host.
     await next.waitFor({ timeout: 3400 }).catch(() => {})
     if (await next.isVisible()) await next.click()
+    else await page.addLocatorHandler(next, async () => { await next.click() }, { times: 1 })
     await page.getByRole('treeitem').first().waitFor()
     const welcome = page.getByRole('dialog').getByRole('button', { name: /^(关闭|Close)$/u }).first()
     await welcome.waitFor({ timeout: 2000 }).catch(() => {})
     if (await welcome.isVisible()) await welcome.click()
+    // A late disclosure can also delay the host's sign-in prompt. Leave plugin dialogs alone.
+    const signIn = page.getByRole('dialog').filter({ hasText: /添加 API Key|Add API key/iu })
+    await page.addLocatorHandler(signIn, async () => {
+      await signIn.getByRole('button', { name: /^(关闭|Close)$/u }).first().click()
+    }, { times: 1 })
     await page.keyboard.press('Escape')
     return { page, errors }
   }

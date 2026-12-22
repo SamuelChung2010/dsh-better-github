@@ -8,6 +8,11 @@ const id = 'dsh-better-github.link'
 const introductions = new Set<string>(Object.values(dictionaries).flatMap(strings =>
   (['taskIssue', 'taskPr', 'taskNote', 'taskComment', 'taskCheck'] as const).map(key => strings[key])))
 
+// Recognize pre-0.3.0 local builds even when their localized instructions have changed.
+introductions.add('请核实仓库和当前分支，分析此议题，提出方案，并在改动后运行相关测试。')
+introductions.add('请对照以下提交评审这个拉取请求，列出具体问题与验证建议。')
+introductions.add('请结合议题或拉取请求的上下文核实这条评论，给出建议和验证方法。')
+
 /** Registration is purely textual. No host lookups, persistence or model requests while reading messages. */
 const rule = {
   id, order: 50,
@@ -25,7 +30,7 @@ const rule = {
       // Keep navigation independent of the editable task sentence. Retain the
       // old translated introduction as a fallback for previously sent drafts.
       const { kind, number, repo } = data.target
-      const titles = kind === 'pr' ? ['PR'] : [dictionaries.zh.oneIssue, dictionaries.en.oneIssue]
+      const titles = kind === 'pr' ? ['PR'] : ['议题', dictionaries.en.oneIssue]
       const header = titles.some(title => before === title + ' #' + number + ' · ' + repo)
       if (header && before) {
         const first = start - before.length - newline

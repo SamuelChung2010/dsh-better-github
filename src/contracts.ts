@@ -12,6 +12,20 @@ export interface Repository {
   description: string
   defaultBranch: string
 }
+export interface Release {
+  id: number
+  tag: string
+  name: string
+  author: string
+  date: string
+  draft: boolean
+  prerelease: boolean
+  body: string
+  truncated: boolean
+  assets: { name: string; size: number; url: string }[]
+  assetCount: number
+  url: string
+}
 export interface Page<T> {
   items: T[]
   more: boolean
@@ -84,6 +98,7 @@ export interface ListQuery {
   page: number
 }
 export interface ReadParams {
+  releases: { repo: string; page: number }
   repos: { query: string; page: number }
   repository: { repo: string }
   list: ListQuery
@@ -95,6 +110,7 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  releases: Page<Release>
   repos: Page<Repository>
   repository: Repository
   list: Page<Entry>

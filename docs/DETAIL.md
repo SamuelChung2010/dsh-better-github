@@ -3,6 +3,7 @@
 1. Install GitHub CLI 2.81 or later on the DSH host. If needed, sign in with `gh auth login --web`.
 2. Select **GitHub** in the sidebar. Check the account and select the repository beside the heading to switch projects.
 3. Choose Issues or Pull requests. Search by keyword, or enter `#128` and press Enter to open an item.
+4. In Releases, filter loaded versions by title or tag. Expand a release to read notes and open attachments.
 
 ## Work with an agent
 

@@ -98,7 +98,7 @@ test('a warm return paints the previous list and discussion before status resolv
   assert.match(get('.bgh-note').textContent, /Test the keyboard/u)
   assert.equal(get('.bgh-loading'), null)
   await act(async () => gate.resolve(status))
-  await click('议题')
+  await click('Issue')
   assert.ok(get('.bgh-row'))
   await leave()
   await render()
@@ -144,8 +144,8 @@ test('panel reads expire, stay scoped by query and never survive a failed identi
   let identity = status
   const { calls, get, render, leave, click } = await mount(t, { status: () => identity }, undefined, undefined, Clock)
   const count = () => calls.filter(c => c.op === 'list').length
-  await click('拉取请求')
-  await click('议题')
+  await click('PR')
+  await click('Issue')
   assert.equal(count(), 2)
   await leave()
   clock += 30_001
@@ -186,13 +186,41 @@ test('a changed permission scope replaces cached results and removes write contr
     status: () => current,
     list: () => current.readOnly ? { items: [], more: false } : defaults.list,
   })
-  assert.ok(control('新建议题'))
+  assert.ok(control('新建 Issue'))
   await leave()
   current = { ...status, readOnly: true, allowedActions: [] }
   await render()
   assert.equal(get('.bgh-row'), null)
-  assert.equal(control('新建议题'), undefined)
-  assert.match(get('main').textContent, /暂无开放中的议题/u)
+  assert.equal(control('新建 Issue'), undefined)
+  assert.match(get('main').textContent, /暂无 Open 状态的 Issue/u)
+})
+
+test('Release is lazy, read-only, searchable and cached in the active workspace', async t => {
+  const release = {
+    id: 1, name: 'Preview', tag: 'v2-beta', url: 'https://github.com/' + repo + '/releases/tag/v2-beta',
+    author: 'lin', date: issue.createdAt, prerelease: true, draft: false, body: 'Keyboard fixes',
+    assetCount: 0, assets: [], truncated: false,
+  }
+  const { calls, click, get, control, leave, render, input } = await mount(t, {
+    status: { ...status, readOnly: true }, releases: { items: [release], more: false },
+  })
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list'])
+  await click('Release')
+  assert.deepEqual(calls.at(-1), { op: 'releases', repo, page: 1 })
+  assert.equal(control('新建 Issue'), undefined)
+  assert.match(get('.bgh-list').textContent, /Pre-release/u)
+  assert.equal(get('.bgh-markdown'), null)
+  await click(get('.bgh-row'))
+  assert.match(get('.bgh-markdown').textContent, /Keyboard fixes/u)
+  assert.equal(get('.bgh-release-notes a').href, release.url)
+  await input(get('input[type=search]'), 'v3')
+  assert.equal(get('.bgh-row'), null)
+  await input(get('input[type=search]'), 'V2')
+  assert.ok(get('.bgh-row'))
+  await leave()
+  await render()
+  assert.equal(control('Release').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(calls.map(x => x.op), ['status', 'list', 'releases', 'status'])
 })
 
 test('opening the main panel uses the workspace retaining mainView and aborts reads on unmount', async t => {
@@ -218,7 +246,7 @@ test('a signed-out account offers an external terminal command in both languages
 
 test('a read-only user sees the list and discussion, and can create a draft without sending', async t => {
   const { calls, get, host, click, control } = await mount(t, { status: { ...status, readOnly: true } })
-  assert.equal(control('新建议题'), undefined)
+  assert.equal(control('新建 Issue'), undefined)
   await click(get('.bgh-row'))
   assert.equal(control('更多操作'), undefined)
   assert.equal(control('添加评论'), undefined)
@@ -250,7 +278,7 @@ test('preview freezes submitted content and returning to edits revokes the ticke
     preview: ({ mutation }) => new Promise(resolve => { release = () => resolve({ ticket: 'one', mutation, login: 'lin', host: 'github.com' }) }),
     dismiss: () => null,
   })
-  await click('新建议题')
+  await click('新建 Issue')
   await input(get('input[aria-label="标题"]'), 'Editor title')
   await input(get('textarea'), 'Hello')
   await click('预览操作')
@@ -270,8 +298,8 @@ test('an asynchronous default branch does not discard a title typed first', asyn
     repository: () => new Promise(resolve => { release = () => resolve({ defaultBranch: 'trunk' }) }),
     list: { items: [], more: false },
   })
-  await click('拉取请求')
-  await click('新建拉取请求')
+  await click('PR')
+  await click('新建 PR')
   await input(get('input[aria-label="标题"]'), 'Work in progress')
   await act(async () => release())
   assert.equal(get('input[aria-label="目标分支"]').value, 'trunk')
@@ -338,10 +366,10 @@ test('detail reloads refresh the hidden catalog only once on return', async t =>
   const count = op => calls.filter(data => data.op === op).length
   assert.equal(count('list'), 1)
   assert.equal(count('detail'), 3)
-  await click('议题')
+  await click('Issue')
   assert.equal(count('list'), 2)
   await click(get('.bgh-row'))
-  await click('议题')
+  await click('Issue')
   assert.equal(count('list'), 2)
 })
 
@@ -350,7 +378,7 @@ test('losing a confirmation response preserves the text and locks resubmission e
     preview: ({ mutation }) => ({ ticket: 'once', mutation, login: 'lin', host: 'github.com' }),
     confirm: () => undefined,
   })
-  await click('新建议题')
+  await click('新建 Issue')
   await input(get('input[aria-label="标题"]'), 'Issue title')
   await input(get('textarea'), 'Please inspect.')
   await click('预览操作')
@@ -473,10 +501,10 @@ for (const cancel of ['typing', 'blur', 'none']) {
 
 test('empty open filter offers all states without claiming a repository has never had issues', async t => {
   const { calls, get, click } = await mount(t, { list: { items: [], more: false } })
-  assert.match(get('main').textContent, /暂无开放中的议题/u)
+  assert.match(get('main').textContent, /暂无 Open 状态的 Issue/u)
   await click('查看全部')
   assert.equal(calls.at(-1).state, 'all')
-  assert.match(get('main').textContent, /暂无议题/u)
+  assert.match(get('main').textContent, /暂无 Issue/u)
 })
 
 test('jumping to the final discussion page fetches no intermediate pages and updates the handoff excerpts', async t => {
@@ -536,8 +564,8 @@ async function setupImport(t, responses = {}, accept = true) {
 test('the command targets the invoking composer, stays absent when idle and releases on unmount', async t => {
   const { host, calls, command, get, quotes, run, click, unmount } = await setupImport(t)
   assert.equal(command.name, 'github-issue')
-  assert.equal(command.label(), '导入 GitHub 议题')
-  assert.equal(command.description(), '在草稿中引用议题')
+  assert.equal(command.label(), '导入 GitHub Issue')
+  assert.equal(command.description(), '在草稿中引用 Issue')
   host.locale('en')
   assert.equal(command.description(), 'Quote an issue in the draft')
   host.locale('zh')

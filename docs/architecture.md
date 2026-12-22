@@ -29,12 +29,14 @@
 
 ## Agent 与会话
 
-[导入议题](../client/import-issue.tsx)在 `conversation.input.overlay` 注册会话级入口。`commandUi` 的 `github-issue` 动作只打开对应会话的弹窗，关闭后取消未完成的请求。与主面板共用[工作区解析](../client/workspace.ts)、只读路由和账号检查。仅接受配置主机的规范议题链接，直接按编号读取时由主机排除 PR。`inputActions.insertQuote` 交给 DSH 标记引用，绝不调用发送。清理不可见控制符、嵌入和会话协议，正文连引用前缀最多 3,000 个 UTF-16 单元。没有本地议题索引或额外模型调用。
+[Release 列表](../client/releases.tsx)仅使用 `GET repos/{owner}/{repo}/releases`，每页 10 条。前端在已加载结果中按标题、标签和状态筛选。单条说明上限 16,000 个 UTF-16 单元，前 50 个附件逐一校验 GitHub 主机、仓库、标签与文件名。仅在用户点击时打开下载链接，不代传凭据。
+
+[导入 Issue](../client/import-issue.tsx)在 `conversation.input.overlay` 注册会话级入口。`commandUi` 的 `github-issue` 动作只打开对应会话的弹窗，关闭后取消未完成的请求。与主面板共用[工作区解析](../client/workspace.ts)、只读路由和账号检查。仅接受配置主机的规范 Issue 链接，直接按编号读取时由主机排除 PR。`inputActions.insertQuote` 交给 DSH 标记引用，绝不调用发送。清理不可见控制符、嵌入和会话协议，正文连引用前缀最多 3,000 个 UTF-16 单元。没有本地 Issue 索引或额外模型调用。
 
 - `tools/pre-execute` 负责判断是否需要写入。只读工具遵循宿主原有策略。写工具按动作做预检并要求 DSH 原生审批。审批展示双语、账号、目标、有效参数和风险信息，过长的审批拒绝执行。执行阶段还需匹配同一运行时、执行对象、工具和原始参数。许可存于进程内弱映射，消费一次即失效。没有审批服务、取消、拒绝或插件被释放时，不能执行变更。
 - `bgh_api` 仅允许明确列举的相对 GET 路径。`bgh_workflow` 只对重跑或触发等写入要求确认。推送不会使用工作区自定义凭据助手。`bgh_git_push` 通过临时裸仓库、明确的源提交和目标 ref 执行，将 Git 数据目录指向原对象库。强制更新需要跟踪分支的精确租约。
 - 「交给智能体」复用 `uiWorkspace.startSession` 的 `prompt` 与 `whenDraftExists: 'append'`。交接上限 4,096 个 UTF-16 单元。正文最多 1,800，已加载普通评论最多两条，每条摘录 400。单条意见最多 1,600，可带文件与行号。失败检查最多 8 项，仅从同一主机和仓库的 Actions 链接提取数字运行 ID。没有自动发送、隐式重跑或下载整份日志。
-- [references.tsx](../client/references.tsx) 使用宿主的消息节点和 URL 菜单。对象标题与相邻链接共同标识交接目标，编辑任务描述不影响回跳。单独一条标准 github.com 议题或 PR 链接也可识别。消息渲染不查询网络，不保存索引，不拦截普通文本中的 `#123`。进入主页面前复核主机和当前会话。
+- [references.tsx](../client/references.tsx) 使用宿主的消息节点和 URL 菜单。对象标题与相邻链接共同标识交接目标，编辑任务描述不影响回跳。单独一条标准 github.com Issue 或 PR 链接也可识别。消息渲染不查询网络，不保存索引，不拦截普通文本中的 `#123`。进入主页面前复核主机和当前会话。
 
 ## 账号、隐私与生命周期
 
@@ -50,7 +52,7 @@ gh 负责凭据。插件解析 `gh auth status --hostname … --json hosts` 的�
 
 ## 配置
 
-按 [README](../README.md) 在宿主 Profile 中配置。下例仅允许议题操作和 PR 普通评论，各次写入仍需确认。只读访问仍受当前 GitHub 登录自身权限约束。
+按 [README](../README.md) 在宿主 Profile 中配置。下例仅允许 Issue 操作和 PR 普通评论，各次写入仍需确认。只读访问仍受当前 GitHub 登录自身权限约束。
 
 ```yaml
 - id: dsh-better-github

@@ -130,7 +130,7 @@ test('installed DSH registry and execution pipeline enforce native one-shot appr
       return {
         async request(req) {
           prompts++
-          assert.match(req.displayReason.zh, /创建议题/u)
+          assert.match(req.displayReason.zh, /创建 Issue/u)
           assert.match(req.displayReason.en, /Create issue/u)
           assert.ok(req.reason.includes(repo))
           return outcome

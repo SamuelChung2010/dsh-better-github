@@ -1,6 +1,6 @@
 # DSH Better GitHub
 
-Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues and pull requests for your workspace. Prepare an agent task from a discussion, review comment or failed check, then edit the draft before sending it. The plugin uses the host theme, language, dialogs, native session references and agent approval controls.
+Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues, pull requests and releases for your workspace. Prepare an agent task from a discussion, review comment or failed check, then edit the draft before sending it. The plugin uses the host theme, language, dialogs, native session references and agent approval controls.
 
 [中文](../README.md) · [Screenshots and acceptance notes](verification.md) · [Agent tools](tools.md)
 

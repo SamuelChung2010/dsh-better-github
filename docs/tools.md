@@ -8,9 +8,9 @@
 | `bgh_repo` | 列举、查看、搜索仓库 | 只读 |
 | `bgh_file` | 分页列出目录或按行读取指定版本的 UTF-8 文件 | 只读 |
 | `bgh_tree` | 仓库树、路径前缀与分页 | 只读 |
-| `bgh_search` | 代码、议题、PR、提交、仓库，支持 GitHub 搜索语法 | 只读 |
+| `bgh_search` | 代码、Issue、PR、提交、仓库，支持 GitHub 搜索语法 | 只读 |
 | `bgh_commit` | 列表、详情、比较两个引用，可选补丁 | 只读 |
-| `bgh_issue` | 议题列表、详情和评论，可省略评论 | 只读 |
+| `bgh_issue` | Issue 列表、详情和评论，可省略评论 | 只读 |
 | `bgh_issue_create` | 标题、正文、标签、负责人 | `issue.create` |
 | `bgh_issue_update` | 编辑、评论、增删标签、设置负责人、关闭或重开 | `issue.update` |
 | `bgh_pr` | PR 列表、概要、变更、检查、评审、评审线程和讨论 | 只读 |
@@ -41,4 +41,4 @@
 - `bgh_push_files` 每次 1–25 个普通文件，合计至多 1 MB。审批显示路径、长度、指纹和受限摘录，过长的审批内容会被拒绝。`bgh_git_push` 默认使用 `origin`，通过 HTTPS 和 gh 的 Git 凭据助手推送已核对提交，强制更新需要精确的远程跟踪引用。不会自动暂存、提交工作区变更或设置 upstream。
 - 一次涉及多步 GitHub API 调用的操作可能只完成部分步骤。收到超时、取消、响应格式异常或部分成功时，先查远端实际状态，避免重复评论、推送或触发工作流。
 
-完整注册顺序见 [src/tools/index.ts](../src/tools/index.ts)，参数定义见 [仓库工具](../src/tools/repos.ts)、[议题与 PR](../src/tools/pulls.ts) 和 [Git、检查与工作流](../src/tools/write.ts)。策略配置见[架构与权限](architecture.md)。
+完整注册顺序见 [src/tools/index.ts](../src/tools/index.ts)，参数定义见 [仓库工具](../src/tools/repos.ts)、[Issue 与 PR](../src/tools/pulls.ts) 和 [Git、检查与工作流](../src/tools/write.ts)。策略配置见[架构与权限](architecture.md)。

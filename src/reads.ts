@@ -3,10 +3,11 @@ import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js'
 import type { Check, ListQuery, Page, ReadParams, ReadRequest, ReadResults, Target } from './contracts.js'
 import { githubHost } from './config.js'
 import { GhError, ghApi, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
-import { change, check, count, detail, entry, label, login, malformed, note, repository, row, rows } from './projections.js'
+import { change, check, count, detail, entry, label, login, malformed, note, release, repository, row, rows } from './projections.js'
 
 const TARGET = ['repo', 'kind', 'number']
 const FIELDS: Record<keyof ReadParams, string[]> = {
+  releases: ['repo', 'page'],
   repos: ['query', 'page'], repository: ['repo'],
   list: ['repo', 'kind', 'state', 'sort', 'filter', 'query', 'page'],
   detail: TARGET, notes: [...TARGET, 'section', 'page'], files: [...TARGET, 'page'], checks: TARGET,
@@ -137,6 +138,10 @@ export async function readGitHub(
   }
   const repoPath = 'repos/' + request.repo
   switch (request.op) {
+    case 'releases': {
+      const root = 'https://' + githubHost(opts.host) + '/' + request.repo + '/releases/'
+      return page(repoPath + '/releases', request.page, 10, data => release(data, root))
+    }
     case 'repository': return repository(row(await get(repoPath)))
     case 'labels': return page(repoPath + '/labels', request.page, 50, label)
     case 'assignees': return page(repoPath + '/assignees', request.page, 50, login)

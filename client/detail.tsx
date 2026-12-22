@@ -96,7 +96,7 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
       <div className="bgh-actions">
         {canReview && <Button variant="outline" size="sm" onClick={() => ctx.edit({ type: 'review', target, item })}>{t('submitReview')}</Button>}
         {canMerge && <Button variant="outline" size="sm" disabled={readiness === 'conflict' || readiness === 'blocked' || readiness === 'behind'}
-          onClick={() => ctx.edit({ type: 'merge', target, item })}>{t('merge')}</Button>}
+          onClick={() => ctx.edit({ type: 'merge', target, item })}>{t('mergePull')}</Button>}
       </div>
     </div>}
     {!pr && description}

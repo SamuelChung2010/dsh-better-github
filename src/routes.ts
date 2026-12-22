@@ -163,7 +163,7 @@ export function panelRoute({ config, store, workspacePath, changes, onWrite }: R
       case 'confirm':
         try { return await previews.confirm(login, data.ticket, options) }
         finally { onWrite?.() }
-      case 'repos': case 'repository': case 'list': case 'detail': case 'notes':
+      case 'repos': case 'repository': case 'releases': case 'list': case 'detail': case 'notes':
       case 'files': case 'checks': case 'labels': case 'assignees':
         return readGitHub(data, options)
       default: return failure('validation')

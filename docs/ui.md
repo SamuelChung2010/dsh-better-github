@@ -14,7 +14,7 @@
 
 ## 视觉基线
 
-对照[原生自动化任务](screenshots/native-automations.png)和[议题列表](screenshots/issues.png)。1360 × 860 CSS 像素、默认侧栏、设备像素比 1 时，两个标题的左上角均为 (335.5, 30)，高度均为 28。`browse` 场景对位置设 2 px 容差，逐项比较字号、字重和行高。
+对照[原生自动化任务](screenshots/native-automations.png)和[Issue 列表](screenshots/issues.png)。1360 × 860 CSS 像素、默认侧栏、设备像素比 1 时，两个标题的左上角均为 (335.5, 30)，高度均为 28。`browse` 场景对位置设 2 px 容差，逐项比较字号、字重和行高。
 
 | 区域 | 采用值 |
 | --- | --- |
@@ -25,15 +25,16 @@
 | 颜色与圆角 | 背景 `--dsw-alias-bg-base`，文字 `--dsw-alias-label-*`，分隔 `--dsw-alias-border-l3`。筛选、搜索与行使用宿主 sm、md、lg 级别的圆角。状态色只用于图标、检查和增删行 |
 | 窄窗口 | 根据面板可用宽度响应。740 px 以下收起账号和刷新按钮的文字以及列表标签。540 px 以下允许长标题换行，隐藏行尾时间，页边距缩至 20 px。表单允许自然换行，差异在代码区内部横向滚动 |
 
-浅色、深色和系统主题共用相同的样式，颜色从 `--dsw-*` 解析。避免全局选择器、宿主私有类名和 DOM 定位。原生 Button、Input、Menu、Modal、Checkbox、Tooltip、SegmentedControl、Toast、MarkdownText 和 ReferenceChip 管理控件布局、悬停反馈和过渡。议题图标来源及许可见[署名](../THIRD_PARTY_NOTICES.md)。
+浅色、深色和系统主题共用相同的样式，颜色从 `--dsw-*` 解析。避免全局选择器、宿主私有类名和 DOM 定位。原生 Button、Input、Menu、Modal、Checkbox、Tooltip、SegmentedControl、Toast、MarkdownText 和 ReferenceChip 管理控件布局、悬停反馈和过渡。Issue 图标来源及许可见[署名](../THIRD_PARTY_NOTICES.md)。
 
 ## 交互验收
 
 - 「已安装插件」把图标作为独立的 `<img>` 加载，无法继承页面的 `currentColor`。SVG 内用 `prefers-color-scheme` 匹配宿主标准主题，采用 `--dsw-alias-label-primary` 对应的浅色主题 `#0f1115` 和深色主题 `#f9fafb`。图标保持透明背景，侧栏、菜单与加载动画仍按蒙版着色。
-- 侧栏和「＋」菜单共用 `icon.svg`，以宿主传入的尺寸和文字颜色显示。导入项归入宿主「指令」组。`label` 与 `description` 分别提供本地化标题和右侧简介「在草稿中引用议题」。未选择时不增加任何按钮、占位或卡片。选中后使用 DSH 的 `QuotePreview`，删除、预览、焦点和草稿编辑由宿主管理。
+- 侧栏和「＋」菜单共用 `icon.svg`，以宿主传入的尺寸和文字颜色显示。导入项归入宿主「指令」组。`label` 与 `description` 分别提供本地化标题和右侧简介「在草稿中引用 Issue」。未选择时不增加任何按钮、占位或卡片。选中后使用 DSH 的 `QuotePreview`，删除、预览、焦点和草稿编辑由宿主管理。
+- 中文界面沿用 GitHub 的 Issue、PR、Release 与 Open、Closed、Merged、Draft 等状态名称。动作使用中文动词。Release 与 Issue/PR 共用标签行和列表，点击版本行展开发布说明与附件。
 - 同工作区切回 GitHub 时直接恢复有效的页面缓存。后台核对期间不弹遮罩。手动刷新始终重新读取，缓存未命中时显示原加载状态。
 - [主页面](screenshots/main-loading.png)、列表首屏和详情等待时使用 32 px 猫图标。窗口高度至少 560 px 时在面板居中，更矮时随内容排列。[导入框](screenshots/issue-loading.png)和翻页使用 22 px 图标，文字放在右侧。160 ms 后淡入，探头动作每 1.8 秒循环，只改变透明度和位置，不阻塞实际内容。跟随系统减少动态效果设置。导入框在识别工作区时即可输入，结果到达时保持搜索框位置和焦点。
-- [选择议题](screenshots/issue-picker.png)复用原生 Modal、搜索、仓库列表和状态菜单。搜索时结果区保持高度，限制在 326 px 与 46vh 的较小值。方向键跳过已添加项，首行按 ↑ 返回搜索框。
+- [选择 Issue](screenshots/issue-picker.png)复用原生 Modal、搜索、仓库列表和状态菜单。搜索时结果区保持高度，限制在 326 px 与 46vh 的较小值。方向键跳过已添加项，首行按 ↑ 返回搜索框。
 - 从侧栏进入 GitHub，标题旁直接切换仓库。账号管理按需打开。未连接时显示终端命令和刷新，不增加登录表单或输入栏按钮。
 - 搜索支持键盘确认、中文输入法合成和 Esc 清空。详情首次聚焦内容，Esc 返回时恢复发起操作的行或搜索框。原生菜单、模态框负责焦点与退出。
 - 长描述不得挡住 PR 的主要标签。详情有返回与刷新，讨论、评审、行内评论、变更、检查各自按需加载。未展开的文件不绘制代码行。

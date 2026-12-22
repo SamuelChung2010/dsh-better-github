@@ -1,5 +1,5 @@
 /** Decode GitHub responses at the boundary. Only the fields used by the panel cross it. */
-import type { Change, Check, Detail, Entry, Kind, Note, Repository, Target } from './contracts.js';
+import type { Change, Check, Detail, Entry, Kind, Note, Release, Repository, Target } from './contracts.js';
 type Row = Record<string, unknown>;
 export declare function malformed(): never;
 export declare function row(value: unknown): Row;
@@ -16,5 +16,6 @@ export declare function entry(data: Row, target: {
 export declare function detail(data: Row, target: Target, host?: string): Detail;
 export declare function note(data: Row): Note;
 export declare function change(data: Row): Change;
+export declare function release(data: Row, root: string): Release;
 export declare function check(data: Row): Check;
 export {};

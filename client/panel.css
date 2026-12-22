@@ -187,6 +187,14 @@
 }
 
 .bgh-repos { margin: 0; }
+.bgh-release-search { display: flex; gap: 12px; align-items: center; }
+.bgh-release-search .bgh-search { flex: 1; min-width: 0; }
+.bgh-release-notes { margin: 4px 8px 20px clamp(8px, 4cqw, 36px); overflow-wrap: anywhere; }
+.bgh-release-notes .bgh-actions { margin-bottom: 16px; font-size: 13px; }
+.bgh-release-notes h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 500; }
+.bgh-asset { padding-block: 6px; }
+.bgh-asset .bgh-link { min-width: 0; flex: 1; }
+.bgh-asset bdi { min-width: 0; }
 
 /* Keep one indicator mounted while the workspace and the first page load. */
 .bgh-loading {

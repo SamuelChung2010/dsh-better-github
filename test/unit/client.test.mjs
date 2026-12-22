@@ -87,6 +87,8 @@ test('user links are pure, scoped, do not replace quoted material, and survive l
     assert.equal(match('> ' + edited, 0), undefined)
   }
   const pr = 'https://github.com/octo-lab/harbor/pull/132'
+  const legacy = '请核实仓库和当前分支，分析此议题，提出方案，并在改动后运行相关测试。'
+  assert.equal(match(legacy + '\n' + url, 0).start, legacy.length + 1)
   assert.equal(match('PR #132 · octo-lab/harbor\n' + pr + '\n请只回复评审意见。', 0).data.target.number, 132)
   const text = ['🌿 existing draft', host.dictionary.zh.taskIssue, url, '> ' + url, host.dictionary.en.taskPr, pr].join('\n')
   const issue = match(text, 0)

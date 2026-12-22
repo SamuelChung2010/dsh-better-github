@@ -155,6 +155,7 @@ export function panelRoute({ config, store, workspacePath, changes, onWrite }) {
                 }
             case 'repos':
             case 'repository':
+            case 'releases':
             case 'list':
             case 'detail':
             case 'notes':
