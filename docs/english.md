@@ -8,13 +8,13 @@ Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues, pull 
 
 Tested with DeepSeek Harness **0.3.0-rc.4** on Windows. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
 
-Start the desktop app once to initialize its profile, then fully exit DSH. Install from [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.0) without cloning the repository or signing in to npm.
+Start the desktop app once to initialize its profile, then fully exit DSH. Install from [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.1) without cloning the repository or signing in to npm.
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.3.0
+dsh plugin --profile desktop add dsh-better-github@0.3.1
 ```
 
-Alternatively, install directly from GitHub.
+Alternatively, install GitHub Release 0.3.0. It has the same functionality as npm 0.3.1.
 
 ```sh
 dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"

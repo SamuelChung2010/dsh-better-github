@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.3.1
+
+- npm 包补充源码仓库、主页与问题反馈链接，更新安装说明。插件运行代码与 GitHub Release 0.3.0 相同。
+
 ## 0.3.0
 
 基于 [contraliz/dsh-gh 1ec5132](https://github.com/contraliz/dsh-gh/tree/1ec513298cc9ad2e80fc637ea0db226105413e46)。沿用 MIT 与原作者版权声明。

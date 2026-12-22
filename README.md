@@ -6,15 +6,15 @@
 
 ## 快速安装
 
-桌面版先启动一次 DSH，然后完全退出。在终端从 [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.0) 安装，无需克隆仓库或登录 npm。
+桌面版先启动一次 DSH，然后完全退出。在终端从 [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.1) 安装，无需克隆仓库或登录 npm。
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.3.0
+dsh plugin --profile desktop add dsh-better-github@0.3.1
 ```
 
 Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里打开 **GitHub**。
 
-**从 GitHub 直接安装**（与上方命令任选其一）
+**从 GitHub Release 安装 0.3.0**（与 npm 0.3.1 功能相同，任选其一）
 
 ```sh
 dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"
