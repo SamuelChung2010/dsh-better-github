@@ -29,7 +29,7 @@
 | importIssue、session | [PR 原生引用与原有草稿](screenshots/v040-pr-import.png)、Issue 菜单及命令、移除和重复拦截、同会话回跳、手动发送到模拟模型 |
 | appearance、releases | 英文深色、窄窗口、主题切换、Release 附件与分页。784 × 728、DPR 1.25 的[任务日志](screenshots/v040-compact-actions.png)及[评审线程](screenshots/v040-compact-threads.png)无容器横向溢出 |
 | states、recovery、writes、approvals | 未登录、网络错误、账号变化、大列表、末页、回包丢失、二次确认、真实 DSH 原生审批卡拒绝和允许 |
-| performance | 暂扣 status 响应后，单次从侧栏点击至首行 76 ms，未重新读取内容。12 轮切换前后整个 DSH 页面回收后 JS 堆从 29.20 到 30.07 MiB，DOM 节点均为 2,320，监听器均为 283。仅作本机回归观察 |
+| performance | 暂扣 status 响应后，从侧栏点击至首行，开发验收包单次 76 ms，最终发布包单次 151 ms，未重新读取内容。12 轮切换前后整个 DSH 页面回收后 JS 堆从 29.20 到 30.07 MiB，DOM 节点均为 2,320，监听器均为 283。仅作本机回归观察 |
 | lifecycle | 猫咪图标浅色 182 个深色像素、深色 193 个浅色像素。热停启和重启后两条导入命令各出现一次，复审基准重启后读回。卸载后两条命令及侧栏入口移除，路由 404，只读重装拦截预览 |
 
 ## 兼容性与边界
