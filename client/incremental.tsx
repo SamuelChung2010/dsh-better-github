@@ -3,7 +3,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Commit, Target } from '../src/contracts'
 import type { Source } from './handoff'
 import type { PanelContext } from './panel'
-import { Patch } from './detail'
+import { Patch } from './patch'
 import { request, usePages, useRead } from './data'
 import { useThreads } from './threads'
 import { Loading, More, Notice, retryRead, timeText, useT } from './ui'
@@ -93,11 +93,12 @@ export function Comparison({ ctx, repo, base, head, review }: {
   if (review && data.status !== 'ahead') return <p className="bgh-message">{t('rewritten')}</p>
   if (data.status === 'behind') return <p className="bgh-message">{t('behindRef')}</p>
   const items = past ? past.items.concat(next.value?.items ?? []) : data.items
-  const related = threads.items.filter(r => !r.resolved && data.files.some(f => f.path === r.path || f.previous === r.path))
+  const paths = new Set(data.files.flatMap(f => [f.path, f.previous]))
+  const related = threads.items.filter(r => !r.resolved && paths.has(r.path))
   const page = past?.page ?? 1
   return <>
     {review && <div className="bgh-inline">
-      <Button size="sm" variant="outline" disabled={threads.loading} onClick={() => review.handoff({ base, commits: items, files: data.files, threads: related })}>{t('agent')}</Button>
+      <Button size="sm" variant="outline" disabled={threads.loading} onClick={() => review.handoff({ base, commits: items, files: data.files, threads: related })}>{t('agentDelta')}</Button>
       <span className="bgh-secondary">{t('unresolved')} · {related.length} · {t('loadedOnly')}</span>
     </div>}
     {review && <More page={threads} refresh={ctx.refresh} />}

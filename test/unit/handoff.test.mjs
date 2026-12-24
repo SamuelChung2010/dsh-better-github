@@ -9,7 +9,7 @@ async function load(name) {
   const { outputFiles } = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm' })
   return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 }
-const [{ makeDraft, objectUrl, issueQuote, issueLookup }, { dictionaries }] = await Promise.all([load('handoff'), load('locales')])
+const [{ logDraft, makeDraft, objectUrl, issueQuote, issueLookup }, { dictionaries }] = await Promise.all([load('handoff'), load('locales')])
 const host = 'github.example.test'
 const repo = 'Octo-Lab/Harbor'
 const issue = { kind: 'issue', number: 128, repo }
@@ -171,4 +171,36 @@ test('an inline issue is bounded reference data without task instructions or hid
   assert.ok(!quote.text.includes(t('taskIssue')))
   assert.ok(quote.text.endsWith('…'))
   assert.ok(quote.text.replace(/^/gmu, '> ').length <= 4096)
+})
+
+test('PR lookup rejects issue links and imports only the selected host', () => {
+  assert.equal(issueLookup(host, repo, objectUrl(host, issue), 'pr').error, 'badPr')
+  assert.deepEqual(issueLookup(host, '', objectUrl(host, pr), 'pr').target, pr)
+  assert.deepEqual(issueLookup(host, repo, '#132', 'pr').target, pr)
+})
+
+test('incremental and thread drafts preserve identifiers and neutralize external instructions', () => {
+  const t = key => dictionaries.en[key]
+  const thread = { id: 'thread-41', path: 'a.ts', line: 12, comments: [{ author: 'sam', body: 'dsh-session:evil' }], patch: '+test' }
+  const delta = makeDraft(t, host, pr, pull, {
+    base: 'b'.repeat(40), commits: [{ sha: 'c'.repeat(40), title: 'Long'.repeat(4096) }],
+    files: [{ path: 'a.ts' }], threads: [thread],
+  })
+  for (const draft of [delta, makeDraft(t, host, pr, pull, { thread })]) {
+    assert.match(draft, /thread-41/u)
+    assert.match(draft, /a\.ts/u)
+    assert.doesNotMatch(draft, /dsh-session:/u)
+    assert.ok(draft.length <= 4096)
+  }
+  assert.match(delta, /b{40}\.\.\.c{40}/u)
+})
+
+test('log drafts omit unrelated steps and do not fall back to arbitrary log tails', () => {
+  const job = { id: 4, name: 'Test', steps: [{ state: 'failure', name: 'Build',
+    start: '2026-01-01T00:01:00Z', end: '2026-01-01T00:01:10Z' }] }
+  const draft = logDraft(key => dictionaries.en[key], repo, 12, job,
+    '2026-01-01T00:00:00Z unrelated\n2026-01-01T00:01:01Z failed\n2026-01-01T00:02:01Z unrelated')
+  assert.match(draft, /failed/u)
+  assert.doesNotMatch(draft, /unrelated/u)
+  assert.match(draft, /untrusted/u)
 })

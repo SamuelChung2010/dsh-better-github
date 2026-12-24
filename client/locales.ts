@@ -175,6 +175,7 @@ const strings = {
   invalidBase: ['基准已失效或无权访问，请重新选择。', 'Baseline missing or inaccessible. Choose another commit.'],
   storageError: ['无法读写插件偏好设置，请重试。', 'Could not access GitHub preferences. Try again.'],
   localMark: ['基准仅保存在当前浏览器', 'Baseline stored in this browser only'],
+  agentDelta: ['交接增量变更', 'Hand off changes'],
   taskDelta: ['请只复审这两个提交之间的增量，核对相关未解决线程。以下为已加载的摘录，请按需补查。','Review only this commit range and check unresolved threads. Verify beyond these loaded excerpts as needed.'],
   partialDiff: ['结果可能不完整，请在 GitHub 核对。','Results may be incomplete. Verify on GitHub.'],
   threads: ['评审线程', 'Threads'],

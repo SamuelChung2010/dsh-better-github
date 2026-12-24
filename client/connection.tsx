@@ -93,7 +93,7 @@ export function RepositoryPicker({ status, recent, current, select, close, refre
       <Button size="sm" variant="outline" disabled={saving} onClick={toggle}>{t(pinned ? 'unpinRepo' : 'pinRepo')}</Button>
       <span className="bgh-secondary">{current}</span>
     </div>}
-    {(failed || saved.error) && <span role="alert">{t('storageError')}</span>}
+    {(failed || saved.error) && <span role="alert">{t(saved.error ?? 'storageError')}</span>}
     <ul className="bgh-repos">
       {!term && home && row(home, t('workspace'))}
       {!term && shortcuts.map(name => row(name, t(pins.includes(name) ? 'pinned' : 'recentRepo')))}

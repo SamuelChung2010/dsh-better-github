@@ -1,16 +1,16 @@
 import * as React from 'react'
 import {
-  Button, IconChevronRightOutlineRegular, IconContextInjectionOutlineRegular, IconEllipsisOutlineRegular,
+  Button, IconContextInjectionOutlineRegular, IconEllipsisOutlineRegular,
   IconNewChatOutlineRegular, IconRightUpOutlineRegular, Tooltip, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { MAX_PANEL_PAGES, NOTES_PER_PAGE } from '../src/contracts'
-import type { Target, Change } from '../src/contracts'
+import type { Target } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead } from './data'
 import { Copy, Dialog, Dropdown, IconButton, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
 import { Jobs } from './actions'
 import { runId, makeDraft, objectUrl, type Source } from './handoff'
-
+import { Patch, Totals } from './patch'
 import { Incremental } from './incremental'
 import { Threads } from './threads'
 
@@ -120,7 +120,7 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
       </div>}
     </div>
     {pr && section === 'comments' && description}
-    {section === 'incremental' ? item.pull && <Incremental ctx={ctx} target={target} head={item.pull.sha} handoff={handoff} /> :
+    {section === 'incremental' ? item.pull && <Incremental key={ctx.revision} ctx={ctx} target={target} head={item.pull.sha} handoff={handoff} /> :
       section === 'threads' ? <Threads ctx={ctx} target={target} handoff={handoff} /> :
       section === 'files' ? <Files ctx={ctx} target={target} /> :
       section === 'checks' ? <Checks ctx={ctx} target={target} handoff={handoff} /> :
@@ -171,25 +171,6 @@ function Notes({ ctx, page, section, handoff, latest }: {
   </div>
 }
 
-function Totals({ change }: { change: Pick<Change, 'additions' | 'deletions'> }) {
-  return <span className="bgh-totals"><span>+{change.additions}</span> <span>−{change.deletions}</span></span>
-}
-
-/** GitHub supplies unified patches, not full old/new files. Preserve the original hunk coordinates. */
-export function Patch({ file, first }: { file: Change; first: boolean }) {
-  const t = useT()
-  const [expanded, setExpanded] = React.useState(first)
-  return <details className="bgh-diff" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary><IconChevronRightOutlineRegular size={14} />
-      <code>{file.previous && file.previous + ' → '}{file.path}</code><Totals change={file} />
-    </summary>
-    {expanded && (file.patch ? <pre tabIndex={0} aria-label={file.path}>
-      {file.patch.split('\n').map((line, i) => <span key={i} data-patch={line[0]}>{line}{'\n'}</span>)}
-    </pre> : <p className="bgh-message">{t('diffMissing')}</p>)}
-    {file.truncated && <p className="bgh-message">{t('cut')}</p>}
-  </details>
-}
-
 function Files({ ctx, target }: Props) {
   const t = useT()
   const page = usePages<'files'>(ctx.login, { op: 'files', ...target }, ctx.revision)
@@ -212,13 +193,15 @@ function Checks({ ctx, target, handoff }: Props & { handoff(s: Source): void }) 
     {value.some(x => x.bucket === 'fail') &&
       <div><Button size="sm" variant="outline" icon={<IconContextInjectionOutlineRegular size={15} />}
         onClick={() => handoff({ checks: value })}>{t('agentCheck')}</Button></div>}
-    {value.map((check, index) => <div key={index} className="bgh-check">
-      <span data-state={check.bucket}>{t(check.bucket === 'cancel' ? 'cancelCheck' : check.bucket)}</span>
-      <strong>{[check.workflow, check.name].filter(Boolean).join(' / ')}</strong>
-      {check.bucket === 'fail' && runId(ctx.status.host, target.repo, check.link) &&
-        <Button size="sm" onClick={() => select(Number(runId(ctx.status.host, target.repo, check.link)!.slice(6)))}>{t('viewRun')}</Button>}
-      {check.link && <CheckLink href={check.link} name={check.name} host={ctx.status.host} />}
-    </div>)}
+    {value.map((check, index) => {
+      const id = check.bucket === 'fail' && runId(ctx.status.host, target.repo, check.link)
+      return <div key={index} className="bgh-check">
+        <span data-state={check.bucket}>{t(check.bucket === 'cancel' ? 'cancelCheck' : check.bucket)}</span>
+        <strong>{[check.workflow, check.name].filter(Boolean).join(' / ')}</strong>
+        {id && <Button size="sm" onClick={() => select(Number(id))}>{t('viewRun')}</Button>}
+        {check.link && <CheckLink href={check.link} name={check.name} host={ctx.status.host} />}
+      </div>
+    })}
   </div>
 }
 

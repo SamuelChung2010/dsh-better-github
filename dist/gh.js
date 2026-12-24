@@ -68,7 +68,7 @@ function logTail(limit, secrets) {
             truncated = true;
             return '[…]';
         }
-        const clean = stripVTControlCharacters(raw).replace(/[\p{Cc}\p{Cf}]/gu, '');
+        const clean = stripVTControlCharacters(raw).replaceAll('\t', ' ').replace(/[\p{Cc}\p{Cf}]/gu, '');
         if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/u.test(clean))
             privateKey = true;
         if (privateKey) {

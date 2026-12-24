@@ -9,8 +9,11 @@ type PageOp = 'history' | 'branches' | 'workflows' | 'runs' | 'jobs' | 'commits'
 type Row<K extends PageOp> = PanelResults[K]['items'][number]
 
 function rowId(item: Row<PageOp>) {
-  return typeof item === 'string' ? item : 'sha' in item ? 'name' in item ? item.name : item.sha : 'number' in item ? item.number
-    : 'id' in item ? item.id : 'path' in item ? item.path : item.name
+  if (typeof item === 'string') return item
+  if ('sha' in item) return 'name' in item ? item.name : item.sha
+  if ('number' in item) return item.number
+  if ('id' in item) return item.id
+  return 'path' in item ? item.path : item.name
 }
 
 export class PanelError extends Error {

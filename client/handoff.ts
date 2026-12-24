@@ -100,7 +100,7 @@ export function runId(host: string, repo: string, link?: string): string | undef
   const prefix = `https://${host}/${repo}/actions/runs/`
   if (!link || !link.toLowerCase().startsWith(prefix.toLowerCase())) return
   const id = /^([1-9]\d{0,15})(?:\/(?:job|attempts)\/[1-9]\d*)?\/?(?:[?#].*)?$/u.exec(link.slice(prefix.length))?.[1]
-  if (id && Number.isSafeInteger(Number(id))) return 'runId=' + id
+  if (id && Number.isSafeInteger(Number(id))) return id
 }
 
 export function makeDraft(t: Translate, host: string, target: Target, item: Detail, source: Source): string {
@@ -131,7 +131,8 @@ export function makeDraft(t: Translate, host: string, target: Target, item: Deta
   } else if ('checks' in source) {
     const failures = source.checks.filter(c => c.bucket === 'fail')
     for (const check of failures.slice(0, 8)) {
-      const fields = [runId(host, target.repo, check.link), check.workflow, check.name, check.state]
+      const id = runId(host, target.repo, check.link)
+      const fields = [id && 'runId=' + id, check.workflow, check.name, check.state]
       lines.push(quote(fields.filter(Boolean).join(' / '), 124))
     }
     if (failures.length > 8) lines.push('> …')
@@ -151,7 +152,7 @@ export function logDraft(t: Translate, repo: string, run: number, job: Job, tail
     return failed.some(s => date >= Date.parse(s.start) && date <= Date.parse(s.end) + 999)
   })
   const error = lines.findLastIndex(line => /##\[error\]|::error\b/iu.test(line))
-  const excerpt = timed.length ? timed.slice(-12) : error >= 0 ? lines.slice(Math.max(0, error - 4), error + 3) : []
+  const excerpt = timed.length ? timed.slice(-12) : error >= 0 ? [lines[error]!] : []
   return limit([
     'Actions · ' + repo + ' · runId=' + run + ' · jobId=' + job.id, t('logTask'), t('safety'),
     quote(job.name + ' / ' + failed.map(s => s.name).join(', '), 500),

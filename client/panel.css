@@ -466,4 +466,6 @@
 .bgh-check .bgh-link { align-items: center; min-width: 0; max-width: 55%; gap: 4px; overflow-wrap: anywhere; }
 .bgh-check .bgh-link svg { flex: none; }
 
+.bgh-stack .bgh-actions, .bgh-stack .bgh-inline, .bgh-stack .bgh-note { overflow-wrap: anywhere; }
+.bgh-stack .bgh-dropdown { max-width: 100%; white-space: normal; height: auto; min-height: 28px; }
 .bgh-log { max-height: 42vh; overflow: auto; }

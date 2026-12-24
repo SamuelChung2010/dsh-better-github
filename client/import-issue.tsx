@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Button, IconCheckCircleOutlineRegular, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconBranchOutlineRegular, IconCheckCircleOutlineRegular, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Entry, Kind, Status, Target } from '../src/contracts'
 import { Connect, RepositoryPicker } from './connection'
 import { usePages, useRead, useSearchTerm } from './data'
@@ -164,7 +164,7 @@ function Picker({ kind, status, composer, close, refresh }: DialogProps & { stat
         <>
           {!!rows.length && <ul className="bgh-repos">
             {rows.map((item, index) => {
-              const Icon = item.state === 'open' ? IssueGlyph : IconCheckCircleOutlineRegular
+              const Icon = kind === 'pr' ? IconBranchOutlineRegular : item.state === 'open' ? IssueGlyph : IconCheckCircleOutlineRegular
               const source = rowTarget(item)
               const added = included(source)
               return <li key={item.number}><Button className="bgh-row" disabled={added}
@@ -178,7 +178,7 @@ function Picker({ kind, status, composer, close, refresh }: DialogProps & { stat
                 <span className="bgh-glyph" data-state={item.state}><Icon size={16} /></span>
                 <span className="bgh-row-text">
                   <strong dir="auto">{item.title}</strong>
-                  <span>{['#' + item.number, item.author && '@' + item.author, t(item.state), added && t('imported')].filter(Boolean).join(' · ')}</span>
+                  <span>{['#' + item.number, item.author && '@' + item.author, t(item.draft ? 'draft' : item.state), added && t('imported')].filter(Boolean).join(' · ')}</span>
                 </span>
               </Button></li>
             })}
