@@ -1,3 +1,66 @@
+# 0.4.0 本地安装包验收
+
+2026-12-24 在 Windows 11 上使用本机 DeepSeek Harness 0.3.0-rc.5，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。Web 和 Desktop Host 使用同一份 [tgz](../artifacts/dsh-better-github-0.4.0.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.0.tgz.sha256)。74 个文件，149,588 字节。逐项比对归档与工作区输入，内容一致。没有推送或发布。
+
+```text
+263378d6d057aef10b03cc47c1c4dd7f47f00a75ec1719f32ba37835ca18969c  dsh-better-github-0.4.0.tgz
+```
+
+## 本轮结果
+
+宿主使用独立临时 Profile、测试浏览器、模拟仓库和本地模型。测试启动前验证 PATH 首位是 Fake gh。真实 gh 仅在空身份环境对本机回环服务运行。未使用真实凭据或向 GitHub 写入。
+
+| 检查 | 结果与覆盖 |
+| --- | --- |
+| 构建 | `npm run build`、`npm run typecheck`、`npm run pack:local` 通过，含中英词典与样式 |
+| `npm test` | 214 项通过。包括游标、原行号、过滤与单条交接、基准归属、浏览器回退、历史改写、存储释放和跨分块脱敏 |
+| `npm run test:e2e` | 11 项通过。包括独立进程的线程审批、跨 PR 拒绝、白名单、SHA 比较、分支历史、Actions 日志过期与只读限制 |
+| `npm run test:compat` | rc.5 安装包与 rc.4 官方 npm 模块各 1 项通过。各校验 20 个工具及 4 种未授权情况，批准后各模拟写入一次 |
+| `npm run test:gh` | 1 项通过。包括本机 gh、空身份、GET、JSON 标准输入、401、403、301 和 302 纯文本日志回环 |
+| `npm run test:desktop` | 实际 Desktop Host 拒绝匿名访问、读取工作区、通过宿主服务读写复审基准、读取 Actions、模拟预览与一次确认。Chromium 添加及移除原生引用，核对评论，卸载通过 |
+| `npm run test:visual` | rc.5 Web 全部 13 个场景通过。写入均为模拟，writes 11 次、recovery 1 次、approvals 1 次，其他场景零次 |
+
+## 实机交互
+
+| 场景 | 核验 |
+| --- | --- |
+| history、actions | [分支比较](screenshots/v040-history.png)和提交记录。按需打开[工作流、运行、步骤和日志](screenshots/v040-actions.png)，展开前无日志请求，敏感值已替换，交接先预览 |
+| browse | [官方自动化任务](screenshots/v040-native-automations.png)与[插件主页面](screenshots/v040-issues.png)在 1360 × 860 下标题左上角均为 (335.5, 30)，20 px、字重 500、行高 28 px。[收藏和最近访问](screenshots/v040-repositories.png)、[线程](screenshots/v040-threads.png)、[增量复审](screenshots/v040-incremental.png)、失败检查跳转、返回与交接均通过 |
+| importIssue、session | [PR 原生引用与原有草稿](screenshots/v040-pr-import.png)、Issue 菜单及命令、移除和重复拦截、同会话回跳、手动发送到模拟模型 |
+| appearance、releases | 英文深色、窄窗口、主题切换、Release 附件与分页。784 × 728、DPR 1.25 的[任务日志](screenshots/v040-compact-actions.png)及[评审线程](screenshots/v040-compact-threads.png)无容器横向溢出 |
+| states、recovery、writes、approvals | 未登录、网络错误、账号变化、大列表、末页、回包丢失、二次确认、真实 DSH 原生审批卡拒绝和允许 |
+| performance | 暂扣 status 响应后，单次从侧栏点击至首行 76 ms，未重新读取内容。12 轮切换前后整个 DSH 页面回收后 JS 堆从 29.20 到 30.07 MiB，DOM 节点均为 2,320，监听器均为 283。仅作本机回归观察 |
+| lifecycle | 猫咪图标浅色 182 个深色像素、深色 193 个浅色像素。热停启和重启后两条导入命令各出现一次，复审基准重启后读回。卸载后两条命令及侧栏入口移除，路由 404，只读重装拦截预览 |
+
+## 兼容性与边界
+
+比对 [rc.4 公开标签](https://github.com/DeepSeek-ai/DeepSeek-Harness/tree/dsh-v0.3.0-rc.4) 与本机 rc.5 ASAR 的共同 TypeScript、TSX 和 Cordis 配置文件，统一 LF 后按 Git blob 比较。base 2、storage-domain 5、ui-commands 11、ui-conversation 86、tools 14、ui-primitives 114，共 232 个共同文件一致。另按 npm 元数据的 SHA-512 校验 rc.4 工具运行模块并执行兼容测试。此检查独立于桌面 ASAR 构建校验。
+
+另用独立的官方 npm `@deepseek-ai/dsh@0.3.0-rc.4`、Node 24.22.3 和同一 tgz 完成 Web 的 `actions`、`browse`、`importIssue` 三个场景，涵盖四项 P0，均为零模拟写入。首次冷启动和初始化工作区分别超过原脚本的 45 秒和 12 秒上限。独立 CLI 使用更长的等待时间，禁用测试实例远程配置后通过。未运行 rc.4 Desktop Host 或该版本完整的 13 场景矩阵。
+
+没有启动单实例 Electron 外壳。未覆盖 macOS、Linux、真实 GitHub 账户、企业 SSO、远端 CI 日志、真实模型、物理多屏或长期运行。日志过滤不保证覆盖业务秘密，比较和线程摘录受[分页及输出预算](architecture.md)限制。
+
+## 复现 0.4.0
+
+在受信任的安装版 DSH、Chrome、Git、gh 和匹配的 Node 环境中运行。具体隔离方式及兼容参数见[兼容说明](../test/compat/README.md)。
+
+```powershell
+npm ci
+npm run build
+npm run typecheck
+npm test
+npm run test:e2e
+npm run pack:local
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.0.tgz'
+$env:BGH_DESKTOP_UI = '1'
+npm run test:compat
+npm run test:gh
+npm run test:desktop
+npm run test:visual
+```
+
+---
+
 # 0.3.0 安装包验收
 
 [安装、更新和卸载](../README.md) · [本地安装包](../artifacts/dsh-better-github-0.3.0.tgz) · [SHA-256](../artifacts/dsh-better-github-0.3.0.tgz.sha256) · [UI 依据](ui.md) · [权限边界](architecture.md)
