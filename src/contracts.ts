@@ -97,7 +97,18 @@ export interface ListQuery {
   query: string
   page: number
 }
+export interface Thread {
+  id: string
+  path: string
+  line?: number
+  resolved: boolean
+  outdated: boolean
+  patch: string
+  comments: { author: string; body: string }[]
+  truncated: boolean
+}
 export interface ReadParams {
+  threads: Target & { cursor: string | null }
   releases: { repo: string; page: number }
   repos: { query: string; page: number }
   repository: { repo: string }
@@ -110,6 +121,7 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  threads: { items: Thread[]; next: string | null }
   releases: Page<Release>
   repos: Page<Repository>
   repository: Repository

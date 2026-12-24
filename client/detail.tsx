@@ -10,7 +10,9 @@ import { usePages, useRead } from './data'
 import { Copy, Dialog, Dropdown, IconButton, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
 import { makeDraft, objectUrl, type Source } from './handoff'
 
-type Tab = 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
+import { Threads } from './threads'
+
+type Tab = 'threads' | 'comments' | 'reviews' | 'inline' | 'files' | 'checks'
 export type Section = Tab | 'latest'
 interface Props { ctx: PanelContext; target: Target }
 
@@ -26,7 +28,7 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
   const last = Math.ceil((item?.comments ?? 0) / NOTES_PER_PAGE)
   const canJump = last > 1 && last <= MAX_PANEL_PAGES
   const latest = view === 'latest'
-  const notes = usePages<'notes'>(ctx.login, !item || section === 'files' || section === 'checks' || (section === 'comments' && !item.comments)
+  const notes = usePages<'notes'>(ctx.login, !item || section === 'threads' || section === 'files' || section === 'checks' || (section === 'comments' && !item.comments)
     ? null : { op: 'notes', ...target, section }, ctx.revision, canJump && latest ? last : 1)
   const url = objectUrl(ctx.status.host, target)
   const { kind } = target
@@ -35,7 +37,7 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
   const canComment = ctx.can(pr ? 'pr.comment' : 'issue.update')
   const canMerge = pr && ctx.can('pr.merge') && item?.state === 'open' && !item.draft
   const canReview = pr && ctx.can('pr.review') && item?.state === 'open'
-  const sections: Tab[] = ['comments', 'reviews', 'inline', 'files', 'checks']
+  const sections: Tab[] = ['comments', 'reviews', 'inline', 'threads', 'files', 'checks']
 
   React.useEffect(() => { panel.current?.focus({ preventScroll: true }) }, [!!item])
   if (detail.error) return <Notice error={detail.error} retry={retryRead(detail.error, detail.retry, ctx.refresh)} />
@@ -116,7 +118,8 @@ export function DetailPage({ ctx, target, back, section: view, change }: Props &
       </div>}
     </div>
     {pr && section === 'comments' && description}
-    {section === 'files' ? <Files ctx={ctx} target={target} /> :
+    {section === 'threads' ? <Threads ctx={ctx} target={target} handoff={handoff} /> :
+      section === 'files' ? <Files ctx={ctx} target={target} /> :
       section === 'checks' ? <Checks ctx={ctx} target={target} handoff={handoff} /> :
         <Notes ctx={ctx} page={notes} section={section} handoff={handoff} latest={latest} />}
     {draft && <Dialog title={t('sessionDraft')} close={() => prepare(undefined)}

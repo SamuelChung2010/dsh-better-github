@@ -1,4 +1,4 @@
-import type { Target, Detail, Check, Note } from '../src/contracts'
+import type { Target, Detail, Thread, Check, Note } from '../src/contracts'
 import type { Translate } from './locales'
 
 export interface Destination { host: string; target: Target }
@@ -14,7 +14,7 @@ export function destination(url: string): Destination | undefined {
   return { host: host.toLowerCase(), target: { repo: owner + '/' + name, kind: type.toLowerCase() === 'pull' ? 'pr' : 'issue', number: Number(raw) } }
 }
 
-export type Source = { note: Note } | { checks: Check[] } | { description: true; comments?: Note[] }
+export type Source = { thread: Thread } | { note: Note } | { checks: Check[] } | { description: true; comments?: Note[] }
 
 export function objectUrl(host: string, target: Target): string {
   return `https://${host}/${target.repo}/${target.kind === 'pr' ? 'pull' : 'issues'}/${target.number}`
@@ -104,7 +104,7 @@ function runId(host: string, repo: string, link?: string): string | undefined {
 }
 
 export function makeDraft(t: Translate, host: string, target: Target, item: Detail, source: Source): string {
-  const task = 'checks' in source ? 'taskCheck'
+  const task = 'thread' in source ? 'threadTask' : 'checks' in source ? 'taskCheck'
     : 'note' in source ? (target.kind === 'pr' && (source.note.path || source.note.state) ? 'taskNote' : 'taskComment')
     : target.kind === 'pr' ? 'taskPr' : 'taskIssue'
   const lines = [
@@ -114,7 +114,12 @@ export function makeDraft(t: Translate, host: string, target: Target, item: Deta
     ...(item.pull ? [t('revision') + ' ' + item.pull.sha] : []),
     '', t('safety'), quote(item.title, 240),
   ]
-  if ('note' in source) {
+  if ('thread' in source) {
+    const thread = source.thread
+    lines.push(quote('threadId=' + thread.id, 300),
+      quote([thread.path, thread.line, t(thread.resolved ? 'resolved' : 'unresolved'), thread.outdated && t('outdated')].filter(Boolean).join(' · '), 400),
+      quote(thread.patch, 800), ...thread.comments.map(c => quote(c.author + ' · ' + c.body, 800)))
+  } else if ('note' in source) {
     const { path, line, body, author } = source.note
     lines.push(quote([author && '@' + author, path, line].filter(Boolean).join(' · '), 300),
       quote(body, 1600, source.note.truncated))

@@ -4,6 +4,7 @@ type Row = Record<string, unknown>;
 export declare function malformed(): never;
 export declare function row(value: unknown): Row;
 export declare function rows(value: unknown): Row[];
+export declare function text(value: unknown): string;
 export declare function count(value: unknown, min?: number): number;
 export declare function repository(data: Row): Repository;
 export declare function label(data: Row): string;

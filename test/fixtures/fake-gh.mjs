@@ -151,12 +151,12 @@ function graphql(state, request) {
     const notes = state.projects[owner + '/' + name]?.inline[number] ?? []
     const reviewThreads = connection(notes, request.variables)
     reviewThreads.nodes = reviewThreads.nodes.map(note => ({
-      id: 'thread-' + note.id, path: note.path, line: note.line, isResolved: !!note.resolved, isOutdated: false,
-      comments: { nodes: [{ author: note.user, body: note.body }], pageInfo: { hasNextPage: false } },
+      id: 'thread-' + note.id, path: note.path, line: note.line, isResolved: !!note.resolved, isOutdated: !!note.outdated, originalLine: note.originalLine ?? null,
+      comments: { nodes: [{ author: note.user, body: note.body, diffHunk: "@@ -20 +20 @@\n+filter(items)" }, ...(note.replies ?? [])], pageInfo: { hasNextPage: false } },
     }))
     return { data: { repository: { pullRequest: { reviewThreads } } } }
   }
-  // Only the four mutations that the approved agent tools can submit.
+  // Only the mutations that the approved agent tools can submit.
   const mutation = /^mutation\(\$id:ID!\)\{(\w+)\(/u.exec(request.query)?.[1]
   for (const [repo, project] of Object.entries(state.projects)) {
     for (const pr of project.items.filter(item => item.head)) {
@@ -170,6 +170,11 @@ function graphql(state, request) {
       if (request.query.includes('node(id:$id)')) {
         const pullRequest = { number: pr.number, repository: { nameWithOwner: repo } }
         return { data: { node: { pullRequest } } }
+      }
+      if (request.query.startsWith('mutation(') && request.query.includes('addPullRequestReviewThreadReply(')) {
+        const replies = note.replies ??= []
+        replies.push({ author: { login: state.login }, body: request.variables.body })
+        return { data: { addPullRequestReviewThreadReply: { comment: { id: 'reply-' + replies.length } } } }
       }
       if (['resolveReviewThread', 'unresolveReviewThread'].includes(mutation)) {
         note.resolved = mutation === 'resolveReviewThread'

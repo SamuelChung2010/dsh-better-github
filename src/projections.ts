@@ -20,7 +20,7 @@ export function rows(value: unknown): Row[] {
   return value.map(row)
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
   if (typeof value !== 'string') malformed()
   return value
 }

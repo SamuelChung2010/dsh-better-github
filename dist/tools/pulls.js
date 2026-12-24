@@ -419,10 +419,10 @@ export async function readRevision(args, opts, merge) {
 export function prReviewTool(runtime) {
     return {
         name: 'bgh_pr_review',
-        description: 'Review a PR with optional line comments. Both comment and request-changes require a top-level body. Thread actions take threadId.',
+        description: 'Review a PR with optional line comments. Both comment and request-changes require a top-level body. Thread actions take threadId. reply-thread also requires body.',
         parameters: parameters({
             repo: repoField, number: numberField, expectedHeadSha: expectedHead, expectedBase, body: textField, threadId: textField,
-            action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread'] },
+            action: { type: 'string', enum: ['approve', 'comment', 'request-changes', 'resolve-thread', 'unresolve-thread', 'reply-thread'] },
             comments: {
                 type: 'array',
                 items: parameters({
@@ -436,6 +436,12 @@ export function prReviewTool(runtime) {
         async execute(args, exec) {
             const opts = options(runtime, exec.signal);
             const { repo, number, action, threadId } = args;
+            if (action === 'reply-thread') {
+                await verifyThreadTarget(args, opts);
+                const result = await ghGraphql('mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}', { id: threadId, body: args.body }, opts);
+                const commentId = result.addPullRequestReviewThreadReply?.comment?.id;
+                return commentId ? { status: 'ok', repo, number, action, threadId, commentId } : uncertain();
+            }
             if (action === 'resolve-thread' || action === 'unresolve-thread') {
                 await verifyThreadTarget(args, opts);
                 const mutation = action === 'resolve-thread'

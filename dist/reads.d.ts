@@ -1,6 +1,7 @@
 import type { ReadRequest, ReadResults } from './contracts.js';
-import { type GhOptions, type GhResult } from './gh.js';
+import { ghGraphql, type GhOptions, type GhResult } from './gh.js';
 type Reader = {
+    graphql: typeof ghGraphql;
     api(path: string, options: GhOptions): Promise<unknown>;
     run(args: string[], options: GhOptions): Promise<GhResult>;
 };

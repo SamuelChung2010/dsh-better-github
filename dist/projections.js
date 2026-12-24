@@ -13,7 +13,7 @@ export function rows(value) {
         malformed();
     return value.map(row);
 }
-function text(value) {
+export function text(value) {
     if (typeof value !== 'string')
         malformed();
     return value;

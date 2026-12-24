@@ -271,3 +271,19 @@ test('no checks, permission errors, cancellation and malformed data are distingu
   await assert.rejects(fake(new GhError('cancelled', 'Cancelled')).read(list), { code: 'cancelled' })
   await assert.rejects(fake({ items: 'error', total_count: 0 }).read(list), { code: 'gh-bad-json' })
 })
+
+test('thread cursor uses a fixed query and preserves the original line', async () => {
+  const request = { op: 'threads', ...pr, cursor: 'abc=' }
+  const result = await readGitHub(request, {}, { async graphql(query, variables) {
+    assert.doesNotMatch(query, /mutation/iu)
+    assert.equal(variables.after, request.cursor)
+    return { repository: { pullRequest: { reviewThreads: {
+      nodes: [{ id: 'id', isResolved: false, isOutdated: true, line: null, originalLine: 8, path: 'a',
+        comments: { nodes: [], pageInfo: { hasNextPage: false } } }],
+      pageInfo: { hasNextPage: true, endCursor: 'def=' },
+    } } } }
+  } })
+  assert.equal(result.items[0].line, 8)
+  assert.equal(result.next, 'def=')
+  await assert.rejects(readGitHub({ ...request, cursor: 'a b' }, {}, {}), { code: 'validation' })
+})

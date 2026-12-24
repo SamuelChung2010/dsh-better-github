@@ -57,7 +57,7 @@ export async function request<K extends Operation>(login: string | undefined, da
 }
 
 export const ReadCache = React.createContext<PanelReads | undefined>(undefined)
-const cacheable = new Set<Operation>(['releases', 'list', 'detail', 'notes', 'files', 'checks'])
+const cacheable = new Set<Operation>(['threads', 'releases', 'list', 'detail', 'notes', 'files', 'checks'])
 
 interface Load<T> { key: string; value?: T; error?: Key }
 

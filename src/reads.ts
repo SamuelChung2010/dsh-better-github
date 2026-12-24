@@ -2,11 +2,12 @@
 import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js'
 import type { Check, ListQuery, Page, ReadParams, ReadRequest, ReadResults, Target } from './contracts.js'
 import { githubHost } from './config.js'
-import { GhError, ghApi, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
-import { change, check, count, detail, entry, label, login, malformed, note, release, repository, row, rows } from './projections.js'
+import { GhError, ghApi, ghGraphql, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
+import { change, check, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js'
 
 const TARGET = ['repo', 'kind', 'number']
 const FIELDS: Record<keyof ReadParams, string[]> = {
+  threads: [...TARGET, 'cursor'],
   releases: ['repo', 'page'],
   repos: ['query', 'page'], repository: ['repo'],
   list: ['repo', 'kind', 'state', 'sort', 'filter', 'query', 'page'],
@@ -43,6 +44,8 @@ function validate(req: ReadRequest) {
       || !['all', 'mine', 'assigned', 'review'].includes(req.filter)
       || (req.kind === 'issue' && (req.state === 'merged' || req.filter === 'review'))) invalid()
   }
+  if (req.op === 'threads' && (req.kind !== 'pr' || (req.cursor !== null &&
+    (typeof req.cursor !== 'string' || !cursorPattern.test(req.cursor))))) invalid()
   if (req.op === 'notes' && !['comments', 'reviews', 'inline'].includes(req.section)) invalid()
   if ((req.op === 'checks' || req.op === 'files' || (req.op === 'notes' && req.section !== 'comments'))
     && req.kind !== 'pr') invalid()
@@ -80,7 +83,10 @@ function searchResults<T>(value: unknown, page: number, project: Projection<T>):
   }
 }
 
+const cursorPattern = /^[a-zA-Z0-9+/=_-]{1,1024}$/u
+
 type Reader = {
+  graphql: typeof ghGraphql
   api(path: string, options: GhOptions): Promise<unknown>
   run(args: string[], options: GhOptions): Promise<GhResult>
 }
@@ -112,7 +118,7 @@ async function checks(target: Target, opts: GhOptions, cli: Reader): Promise<Che
 export async function readGitHub(
   request: ReadRequest,
   opts: GhOptions,
-  cli: Reader = { api: ghApi, run: runGh },
+  cli: Reader = { graphql: ghGraphql, api: ghApi, run: runGh },
 ): Promise<ReadResults[keyof ReadResults]> {
   validate(request)
   const get = (path: string) => cli.api(path, opts)
@@ -138,6 +144,34 @@ export async function readGitHub(
   }
   const repoPath = 'repos/' + request.repo
   switch (request.op) {
+    case 'threads': {
+      const [owner, name] = request.repo.split('/')
+      const result = await cli.graphql<unknown>(
+        'query($owner:String!,$name:String!,$number:Int!,$limit:Int!,$after:String){repository(owner:$owner,name:$name){'
+        + 'pullRequest(number:$number){reviewThreads(first:$limit,after:$after){pageInfo{hasNextPage endCursor}'
+        + 'nodes{id isResolved isOutdated path line originalLine comments(first:10){pageInfo{hasNextPage} nodes{author{login} body diffHunk}}}}}}}',
+        { owner, name, number: request.number, limit: 10, after: request.cursor }, opts)
+      const connection = row(row(row(row(result).repository).pullRequest).reviewThreads)
+      const info = row(connection.pageInfo)
+      const next = info.hasNextPage ? text(info.endCursor) : null
+      const nodes = rows(connection.nodes)
+      if (typeof info.hasNextPage !== 'boolean' || nodes.length > 10 ||
+        (next !== null && (!cursorPattern.test(next) || next === request.cursor || !nodes.length))) malformed()
+      const items = nodes.map(node => {
+        const comments = row(node.comments)
+        const list = rows(comments.nodes)
+        if (list.length > 10 || typeof node.isResolved !== 'boolean' || typeof node.isOutdated !== 'boolean') malformed()
+        const line = node.line ?? node.originalLine
+        const patch = text(list[0]?.diffHunk ?? '')
+        return {
+          id: text(node.id), resolved: node.isResolved, outdated: node.isOutdated, path: text(node.path),
+          line: line == null ? undefined : count(line, 1), patch: patch.slice(-2400),
+          comments: list.map(c => ({ author: c.author ? text(row(c.author).login) : '', body: text(c.body).slice(0, 2000) })),
+          truncated: !!row(comments.pageInfo).hasNextPage || patch.length > 2400 || list.some(c => text(c.body).length > 2000),
+        }
+      })
+      return { items, next }
+    }
     case 'releases': {
       const root = 'https://' + githubHost(opts.host) + '/' + request.repo + '/releases/'
       return page(repoPath + '/releases', request.page, 10, data => release(data, root))

@@ -42,6 +42,10 @@ function validateReview(args) {
     if (!parsed.ok)
         throw new InvalidWrite(parsed.error.message);
     const body = optionalString(args, 'body');
+    if (args.action === 'reply-thread') {
+        check(optionalString(args, 'threadId') && body && !parsed.comments.length && !args.expectedHeadSha && !args.expectedBase, 'Reply with a threadId and body only.');
+        return;
+    }
     if (args.action === 'resolve-thread' || args.action === 'unresolve-thread') {
         check(optionalString(args, 'threadId') && !body && !parsed.comments.length && !args.expectedHeadSha && !args.expectedBase, 'Thread actions need only a threadId.');
         return;
