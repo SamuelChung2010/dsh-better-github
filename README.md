@@ -1,10 +1,18 @@
 # DSH Better GitHub
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览 Issue 和 PR，查看代码差异、评审、CI 和 Release，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入 Issue。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览 Issue 和 PR，查看代码差异、评审、CI 和 Release，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入 Issue 或 PR。
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-## 快速安装
+## 本地开发版 0.4.0
+
+此版本尚未发布。运行 `npm run pack:local` 后，可从 [artifacts](artifacts/) 取得本地安装包与校验文件。退出目标实例后，在项目根目录执行以下 PowerShell 命令。Web 版将 `desktop` 换成 `web`。
+
+```powershell
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/artifacts/dsh-better-github-0.4.0.tgz"
+```
+
+## 已发布的旧版
 
 桌面版先启动一次 DSH，然后完全退出。在终端从 [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.1) 安装，无需克隆仓库或登录 npm。
 
@@ -27,7 +35,7 @@ dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-
 
 ## 使用准备与本地安装
 
-适配 **DeepSeek Harness 0.3.0-rc.4**。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
+0.4.0 主要面向 **DeepSeek Harness 0.3.0-rc.5**，保留 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
 
 如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
 
@@ -46,6 +54,14 @@ dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better
 
 [「＋」菜单](docs/screenshots/issue-import-menu.png) · [选择 Issue](docs/screenshots/issue-picker.png) · [草稿引用](docs/screenshots/issue-quote.png)
 
+## 复审与排查
+
+- 输入 `/github-pr` 或从「＋」菜单导入 PR。引用包含分支、提交、状态、变更统计和描述摘录，不带完整补丁。
+- 在「评审线程」按解决状态或过期状态筛选已加载内容。单条交接后，可让智能体在原生审批下回复、解决或重新打开线程。
+- 打开「增量复审」，选择自己的已提交评审或 PR 提交。读完后点「标记已审至」记录当前 SHA。历史改写或基准失效时请重选。浏览不会自动记录进度。
+- 从 Actions 逐层打开运行、任务和日志，或从失败检查直接查看运行。日志只保留末尾，敏感信息可能有遗漏。请核对交接摘录。面板不提供重跑或触发。
+- 在「提交」查看分支历史或对比两个分支。仓库选择器可收藏当前仓库。收藏名和复审基准由宿主按账号保存，最近访问仅在当前窗口保留。
+
 ## 日常操作
 
 | 在哪里 | 可以做什么 |
@@ -57,7 +73,7 @@ dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better
 | Release | [浏览版本和附件](docs/screenshots/releases.png)，按标题、标签或状态筛选已加载的版本。展开查看 Markdown 发布说明，复制标签或链接，打开 GitHub 附件。发布、编辑和删除仍在 GitHub 完成。 |
 | 智能体 | 交接 Issue、PR、单条评论、行内意见或失败的检查。发送前可改写草稿。从已发送的引用或助手链接菜单回到 GitHub，查看后返回原会话。 |
 
-- **切回 GitHub**　在同一工作区，30 秒内可以直接显示最近看过的列表、详情、评论、文件和检查。插件在后台重新核对账号和工作区。若在终端切换了账号，核对完成前可能短暂显示上次的内容。点「刷新」可以立即跳过缓存。数据仅在当前窗口内存中复用。
+- **切回 GitHub**　在同一工作区，30 秒内可以直接显示最近看过的列表、详情、评论、文件和检查。插件在后台重新核对账号和工作区。若在终端切换了账号，核对完成前可能短暂显示上次的内容。点「刷新」可以立即跳过缓存。只读缓存仅在当前窗口内存中复用。
 - **定位**　在对应列表输入 `#128` 并按 Enter 直接打开。输入关键词后按 Enter 打开首条结果。Esc 清除搜索，详情初始焦点下按 Esc 返回列表。列表保留筛选条件，按需加载下一页。长讨论可跳到末页查看最近评论。
 - **工作区**　按宿主会话的工作区查找匹配主机的 `origin`、`upstream` 或唯一远程。仓库改名后，插件通过 GitHub 确认现名，点「刷新」可立即重新核对。不会修改 Git 配置或切分支。终端切换账号、分支或远程后，在列表页点「刷新」。
 - **交接**　默认只准备草稿。正文带有来源链接、编号、描述摘录和已加载的至多两条普通评论。单条意见和 CI 使用专门的上下文。改写任务时保留相邻的对象标题和链接，可保留消息回跳。目标与工作区不一致时先预览，无可用工作区时可复制。发送后内容会进入你配置的 DSH 模型和会话记录，请先检查私有内容。

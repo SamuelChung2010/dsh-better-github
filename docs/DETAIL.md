@@ -5,6 +5,14 @@
 3. Choose Issues or Pull requests. Search by keyword, or enter `#128` and press Enter to open an item.
 4. In Releases, filter loaded versions by title or tag. Expand a release to read notes and open attachments.
 
+## Review and troubleshoot
+
+- Use `/github-pr` or the **+** menu to quote a PR with its branches, revision, status, change counts and description excerpt.
+- Filter loaded **Threads** by resolution or age. Hand one to the agent for an approval-gated reply or resolution.
+- In **Re-review**, select your submitted review or a PR commit. Mark the current revision when finished. Choose again if history changed. Opening a PR never marks it reviewed.
+- Open **Actions** or follow a failed check to a run. Inspect jobs, steps and the log tail. Masking can miss secrets. Check the excerpt before sharing. This panel cannot rerun or dispatch workflows.
+- Use **Commits** for branch history and comparisons. Save the current repository in the picker. The host stores favorites and review marks per account. Recent selections stay in the current window.
+
 ## Work with an agent
 
 Choose **+ → Import GitHub issue** in a conversation or use `/github-issue`. Search by keyword, enter `#128` or paste an issue URL. Select a result to add a removable quote to the current draft. You decide when to send it.

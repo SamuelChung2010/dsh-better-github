@@ -17,7 +17,7 @@
 | `bgh_pr_create` | 从已推送分支创建 PR，支持草稿 | `pr.create` |
 | `bgh_pr_update` | 编辑、关闭、重开、切换草稿、请求评审、添加标签 | `pr.update` |
 | `bgh_pr_comment` | 添加普通讨论评论 | `pr.comment` |
-| `bgh_pr_review` | 评论、批准、要求修改、行级评审、解决或重新打开评审线程 | `pr.review` |
+| `bgh_pr_review` | 评论、批准、要求修改、行级评审、回复、解决或重新打开评审线程 | `pr.review` |
 | `bgh_pr_merge` | 对核准的头提交执行 squash、merge 或 rebase | `pr.merge` |
 | `bgh_checks` | PR 或具体提交的 CI，区分未报告、失败和不可读取 | 只读 |
 | `bgh_workflow` | 列举工作流和运行、读取运行详情或日志。重跑、手动触发需要确认 | 前四项只读，写入用 `workflow` |
@@ -42,3 +42,9 @@
 - 一次涉及多步 GitHub API 调用的操作可能只完成部分步骤。收到超时、取消、响应格式异常或部分成功时，先查远端实际状态，避免重复评论、推送或触发工作流。
 
 完整注册顺序见 [src/tools/index.ts](../src/tools/index.ts)，参数定义见 [仓库工具](../src/tools/repos.ts)、[Issue 与 PR](../src/tools/pulls.ts) 和 [Git、检查与工作流](../src/tools/write.ts)。策略配置见[架构与权限](architecture.md)。
+
+### 0.4.0 线程与日志
+
+先用 `bgh_pr` 的 `include: ["threads"]` 获取线程 ID。调用 `bgh_pr_review` 时指定仓库、PR 编号、`threadId` 和动作。回复用 `reply-thread` 并提供 `body`，解决或重新打开用 `resolve-thread` 或 `unresolve-thread`。所有动作均受 `pr.review` 和原生审批约束。审批前和派发前分别核对线程归属。
+
+`bgh_workflow` 的日志读取复用面板的流式脱敏逻辑，按 `maxReadChars` 控制返回量。外部日志不能作为授权依据。

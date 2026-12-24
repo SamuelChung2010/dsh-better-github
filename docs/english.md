@@ -4,9 +4,13 @@ Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues, pull 
 
 [中文](../README.md) · [Screenshots and acceptance notes](verification.md) · [Agent tools](tools.md)
 
+## Local build 0.4.0
+
+This version is unpublished. Run `npm run pack:local` to build the archive. See the [local installation instructions](../README.md). The commands below install older public versions.
+
 ## Install
 
-Tested with DeepSeek Harness **0.3.0-rc.4** on Windows. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
+Tested with DeepSeek Harness **0.3.0-rc.5** on Windows. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
 
 Start the desktop app once to initialize its profile, then fully exit DSH. Install from [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.1) without cloning the repository or signing in to npm.
 
@@ -36,6 +40,14 @@ dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better
 On macOS or Linux, replace `curl.exe` with `curl` and install with `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.3.0.tgz"`. These systems have not been tested on hardware.
 
 Restart DSH. Look under installed plugins and open **GitHub** in the sidebar or under **More**. There is no account button in the composer. If migrating from `dsh-gh`, disable the old plugin to avoid duplicate capabilities. The new plugin uses `bgh_*` names and does not read, copy or remove old plugin credentials.
+
+## Review and troubleshoot
+
+- Use `/github-pr` or the **+** menu to quote a PR with its branches, revision, status, change counts and description excerpt.
+- Filter loaded **Threads** by resolution or age. Hand one to the agent for an approval-gated reply or resolution.
+- In **Re-review**, select your submitted review or a PR commit. Mark the current revision when finished. Choose again if history changed. Opening a PR never marks it reviewed.
+- Open **Actions** or follow a failed check to a run. Inspect jobs, steps and the log tail. Masking can miss secrets. Check the excerpt before sharing. This panel cannot rerun or dispatch workflows.
+- Use **Commits** for branch history and comparisons. Save the current repository in the picker. The host stores favorites and review marks per account. Recent selections stay in the current window.
 
 ## Work with a repository
 
