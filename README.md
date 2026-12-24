@@ -4,32 +4,21 @@
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-## 本地开发版 0.4.0
+## 安装 0.4.0
 
-此版本尚未发布。运行 `npm run pack:local` 后，可从 [artifacts](artifacts/) 取得本地安装包与校验文件。退出目标实例后，在项目根目录执行以下 PowerShell 命令。Web 版将 `desktop` 换成 `web`。
-
-```powershell
-dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/artifacts/dsh-better-github-0.4.0.tgz"
-```
-
-## 已发布的旧版
-
-桌面版先启动一次 DSH，然后完全退出。在终端从 [npm](https://www.npmjs.com/package/dsh-better-github/v/0.3.1) 安装，无需克隆仓库或登录 npm。
+桌面版先启动一次 DSH，然后完全退出。使用 [GitHub Release](https://github.com/SamuelChung2010/dsh-better-github/releases/tag/v0.4.0) 安装。
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.3.1
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz"
 ```
 
 Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里打开 **GitHub**。
 
-**从 GitHub Release 安装 0.3.0**（与 npm 0.3.1 功能相同，任选其一）
+也可在 [npm](https://www.npmjs.com/package/dsh-better-github) 确认 0.4.0 可用后按版本安装。
 
 ```sh
-dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz"
+dsh plugin --profile desktop add dsh-better-github@0.4.0
 ```
-
-（web版把"desktop"换成"web"即可）
-
 
 ![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
 
@@ -37,14 +26,14 @@ dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-
 
 0.4.0 主要面向 **DeepSeek Harness 0.3.0-rc.5**，保留 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
 
-如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.3.0/dsh-better-github-0.3.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
+如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.3.0.tgz
-dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.3.0.tgz"
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.0.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.0.tgz"
 ```
 
-重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.3.0.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
+重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.0.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
 
 ## 在会话里导入 Issue
 

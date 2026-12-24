@@ -1,9 +1,9 @@
-# 0.4.0 本地安装包验收
+# 0.4.0 发布包验收
 
-2026-12-24 在 Windows 11 上使用本机 DeepSeek Harness 0.3.0-rc.5，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。Web 和 Desktop Host 使用同一份 [tgz](../artifacts/dsh-better-github-0.4.0.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.0.tgz.sha256)。74 个文件，149,588 字节。逐项比对归档与工作区输入，内容一致。没有推送或发布。
+2026-12-24 在 Windows 11 上使用本机 DeepSeek Harness 0.3.0-rc.5，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。Web 和 Desktop Host 使用同一份 [tgz](../artifacts/dsh-better-github-0.4.0.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.0.tgz.sha256)。74 个文件，149,399 字节。逐项比对归档与工作区输入，内容一致。发布前更新了安装说明，和开发验收包相比仅 README.md 不同。rc.4 使用开发验收包，rc.5 另用最终发布包复测。
 
 ```text
-263378d6d057aef10b03cc47c1c4dd7f47f00a75ec1719f32ba37835ca18969c  dsh-better-github-0.4.0.tgz
+5e61905202007c8cfc07b01c0a25ff86d79a8f9e280c3b150d8c85301b5d5d32  dsh-better-github-0.4.0.tgz
 ```
 
 ## 本轮结果
@@ -36,7 +36,7 @@
 
 比对 [rc.4 公开标签](https://github.com/DeepSeek-ai/DeepSeek-Harness/tree/dsh-v0.3.0-rc.4) 与本机 rc.5 ASAR 的共同 TypeScript、TSX 和 Cordis 配置文件，统一 LF 后按 Git blob 比较。base 2、storage-domain 5、ui-commands 11、ui-conversation 86、tools 14、ui-primitives 114，共 232 个共同文件一致。另按 npm 元数据的 SHA-512 校验 rc.4 工具运行模块并执行兼容测试。此检查独立于桌面 ASAR 构建校验。
 
-另用独立的官方 npm `@deepseek-ai/dsh@0.3.0-rc.4`、Node 24.22.3 和同一 tgz 完成 Web 的 `actions`、`browse`、`importIssue` 三个场景，涵盖四项 P0，均为零模拟写入。首次冷启动和初始化工作区分别超过原脚本的 45 秒和 12 秒上限。独立 CLI 使用更长的等待时间，禁用测试实例远程配置后通过。未运行 rc.4 Desktop Host 或该版本完整的 13 场景矩阵。
+另用独立的官方 npm `@deepseek-ai/dsh@0.3.0-rc.4`、Node 24.22.3 和开发验收包 完成 Web 的 `actions`、`browse`、`importIssue` 三个场景，涵盖四项 P0，均为零模拟写入。首次冷启动和初始化工作区分别超过原脚本的 45 秒和 12 秒上限。独立 CLI 使用更长的等待时间，禁用测试实例远程配置后通过。未运行 rc.4 Desktop Host 或该版本完整的 13 场景矩阵。
 
 没有启动单实例 Electron 外壳。未覆盖 macOS、Linux、真实 GitHub 账户、企业 SSO、远端 CI 日志、真实模型、物理多屏或长期运行。日志过滤不保证覆盖业务秘密，比较和线程摘录受[分页及输出预算](architecture.md)限制。
 
