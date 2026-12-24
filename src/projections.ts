@@ -99,7 +99,7 @@ export function detail(data: Row, target: Target, host?: string): Detail {
   if (target.kind === 'pr') {
     const base = row(data.base), head = row(data.head)
     const sha = text(head.sha)
-    if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/iu.test(sha)) malformed()
+    if (!isSha(sha)) malformed()
     result.pull = {
       sha, base: text(base.ref), head: text(head.label || head.ref),
       additions: count(data.additions), deletions: count(data.deletions), files: count(data.changed_files),
@@ -110,12 +110,26 @@ export function detail(data: Row, target: Target, host?: string): Detail {
   return result
 }
 
+export function isSha(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu.test(value)
+}
+
+export function commit(data: Row) {
+  if (!isSha(data.sha)) malformed()
+  const info = row(data.commit)
+  return {
+    sha: data.sha, title: text(info.message).split('\n', 1)[0]!.slice(0, 300),
+    author: author({ user: data.author }), date: info.author ? text(row(info.author).date ?? '') : '',
+  }
+}
+
 export function note(data: Row): Note {
   // Reviews have submitted_at; issue comments and diff comments have created_at.
   const result: Note = {
     id: count(data.id, 1), author: author(data), ...excerpt(data.body, 16_384),
     createdAt: text(data.submitted_at ?? data.created_at ?? ''),
   }
+  if (isSha(data.commit_id) && data.submitted_at && ['APPROVED', 'COMMENTED', 'CHANGES_REQUESTED'].includes(String(data.state))) result.commit = data.commit_id
   if (data.state != null) result.state = text(data.state)
   if (data.path != null) result.path = text(data.path)
   const line = data.line ?? data.original_line

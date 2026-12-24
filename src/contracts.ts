@@ -61,7 +61,9 @@ export interface Detail extends Entry {
     mergeStatus: string
   }
 }
+export interface Commit { sha: string; title: string; author: string; date: string }
 export interface Note {
+  commit?: string
   id: number
   author: string
   body: string
@@ -108,6 +110,8 @@ export interface Thread {
   truncated: boolean
 }
 export interface ReadParams {
+  commits: Target & { page: number }
+  compare: { repo: string; base: string; head: string; page: number }
   threads: Target & { cursor: string | null }
   releases: { repo: string; page: number }
   repos: { query: string; page: number }
@@ -121,6 +125,8 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  commits: Page<Commit>
+  compare: { status: 'ahead' | 'behind' | 'diverged' | 'identical'; total: number; items: Commit[]; files: Change[]; incomplete: boolean }
   threads: { items: Thread[]; next: string | null }
   releases: Page<Release>
   repos: Page<Repository>
@@ -179,12 +185,14 @@ export interface Written {
   ignored: ('assignees' | 'labels')[]
 }
 export interface PanelParams extends ReadParams {
+  baseline: { repo: string; number: number; sha?: string }
   status: { workspaceId?: string; refresh?: boolean }
   preview: { mutation: Mutation }
   confirm: { ticket: string }
   dismiss: { ticket: string }
 }
 export interface PanelResults extends ReadResults {
+  baseline: { local: boolean; sha: string | null }
   status: Status
   preview: Preview
   confirm: Written

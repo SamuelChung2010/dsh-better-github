@@ -67,6 +67,8 @@ async function parse(request, signal) {
         if (data.refresh !== undefined && typeof data.refresh !== 'boolean')
             failure('validation');
     }
+    if (data.op === 'baseline')
+        only('repo', 'number', 'sha');
     if (data.op === 'preview')
         only('mutation');
     if (data.op === 'confirm' || data.op === 'dismiss') {
@@ -77,7 +79,7 @@ async function parse(request, signal) {
     return payload;
 }
 /** All route state belongs to one injection of the connection service. */
-export function panelRoute({ config, store, workspacePath, changes, onWrite }) {
+export function panelRoute({ config, marks, store, workspacePath, changes, onWrite }) {
     const lifetime = new AbortController();
     const previews = new WritePreviews(config, store);
     let inFlight = 0;
@@ -153,12 +155,18 @@ export function panelRoute({ config, store, workspacePath, changes, onWrite }) {
                 finally {
                     onWrite?.();
                 }
+            case 'baseline':
+                if (!marks)
+                    failure('storageError');
+                return marks.access(config.host, login, data.repo, data.number, data.sha, signal);
             case 'repos':
             case 'repository':
             case 'releases':
             case 'list':
             case 'detail':
             case 'notes':
+            case 'commits':
+            case 'compare':
             case 'threads':
             case 'files':
             case 'checks':

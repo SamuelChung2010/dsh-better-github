@@ -207,7 +207,15 @@ function read(state, path, params) {
     } else unsupported()
     return { total_count: hits.length, incomplete_results: false, items: page(hits, params, 1000) }
   }
+  const commit = sha => ({ sha, commit: { message: 'Improve keyboard navigation' } })
+  if (path.startsWith('repos/octo-lab/harbor/compare/')) {
+    const [base, head] = path.split('/').at(-1).split('...')
+    const same = base === head
+    return { status: same ? 'identical' : 'ahead', total_commits: same ? 0 : 1, commits: same ? [] : [commit(head)],
+      files: same ? [] : state.projects['octo-lab/harbor'].files[132] }
+  }
   const { repo, data, section, item, suffix } = lookup(state, path)
+  if (section === 'pulls' && suffix === 'commits') return page([commit('a'.repeat(40)), commit(item.head.sha)], params)
   if (!section) return metadata(repo)
   if (section === 'releases') {
     if (repo.full_name !== 'octo-lab/harbor') return []

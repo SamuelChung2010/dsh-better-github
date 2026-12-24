@@ -15,6 +15,13 @@ export declare function entry(data: Row, target: {
     kind: Kind;
 }, host?: string, detail?: boolean): Entry;
 export declare function detail(data: Row, target: Target, host?: string): Detail;
+export declare function isSha(value: unknown): value is string;
+export declare function commit(data: Row): {
+    sha: string;
+    title: string;
+    author: string;
+    date: string;
+};
 export declare function note(data: Row): Note;
 export declare function change(data: Row): Change;
 export declare function release(data: Row, root: string): Release;

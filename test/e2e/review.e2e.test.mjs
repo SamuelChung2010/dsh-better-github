@@ -16,3 +16,15 @@ test('thread reads are inert and replies require an approved review', async t =>
   assert.equal((await read()).comments.at(-1).body, 'Fixed')
   assert.equal((await fake.calls()).filter(c => c.writing).length, 1)
 })
+
+test('PR commit selection and comparison use full hashes without remote writes', async t => {
+  const { call, fake } = await fixture(t, { readOnly: true })
+  const commits = (await call({ ...pr, op: 'commits', page: 1 })).value.items
+  const query = { op: 'compare', repo, page: 1, base: commits[0].sha, head: commits[1].sha }
+  const result = (await call(query)).value
+  assert.equal(result.status, 'ahead')
+  assert.ok(result.files.length)
+  assert.equal((await call({ ...query, base: query.head })).value.status, 'identical')
+  assert.equal((await call({ ...query, head: 'main' })).code, 'validation')
+  assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
+})

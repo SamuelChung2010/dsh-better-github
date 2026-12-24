@@ -1,5 +1,6 @@
 /** Cordis host half. All host services are acquired through the calling scope. */
 import { resolveConfig, type PluginConfig } from './config.js'
+import { baselines } from './baselines.js'
 import { AuthStore } from './auth.js'
 import { createRuntime } from './tools/shared.js'
 import { createTools, MIXED_TOOLS, WRITE_TOOLS } from './tools/index.js'
@@ -30,6 +31,8 @@ type HostContext = Parameters<typeof registerApprovalGate>[0] & Parameters<typeo
 export function apply(ctx: HostContext, config?: PluginConfig): void {
   const resolved = resolveConfig(config)
   const lifetime = new AbortController()
+  const marks = baselines(() => ctx.get?.('storageDomain'))
+  ctx.effect(() => () => marks.close(), name + ': review marks')
   const store = new AuthStore(ctx, resolved)
   ctx.effect(() => () => {
     lifetime.abort()
@@ -51,7 +54,7 @@ export function apply(ctx: HostContext, config?: PluginConfig): void {
   // lifetime, including connection replacement and plugin hot uninstallation.
   ctx.inject(['connection'], (web: WebContext) => {
     const route = panelRoute({
-      config: resolved, store, changes: () => changes, onWrite: runtime.onWrite,
+      config: resolved, store, marks, changes: () => changes, onWrite: runtime.onWrite,
       workspacePath: id => web.get('workspaceRegistry')?.get(id)?.path,
     })
     web.effect(() => () => route.dispose(), name + ': panel requests')

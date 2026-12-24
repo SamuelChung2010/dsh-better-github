@@ -3,10 +3,11 @@ import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js'
 import type { Check, ListQuery, Page, ReadParams, ReadRequest, ReadResults, Target } from './contracts.js'
 import { githubHost } from './config.js'
 import { GhError, ghApi, ghGraphql, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
-import { change, check, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js'
+import { change, check, commit, isSha, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js'
 
 const TARGET = ['repo', 'kind', 'number']
 const FIELDS: Record<keyof ReadParams, string[]> = {
+  commits: [...TARGET, 'page'], compare: ['repo', 'base', 'head', 'page'],
   threads: [...TARGET, 'cursor'],
   releases: ['repo', 'page'],
   repos: ['query', 'page'], repository: ['repo'],
@@ -44,6 +45,8 @@ function validate(req: ReadRequest) {
       || !['all', 'mine', 'assigned', 'review'].includes(req.filter)
       || (req.kind === 'issue' && (req.state === 'merged' || req.filter === 'review'))) invalid()
   }
+  if (req.op === 'commits' && (req.kind !== 'pr' || req.page > 10)) invalid()
+  if (req.op === 'compare' && (!isSha(req.base) || !isSha(req.head))) invalid()
   if (req.op === 'threads' && (req.kind !== 'pr' || (req.cursor !== null &&
     (typeof req.cursor !== 'string' || !cursorPattern.test(req.cursor))))) invalid()
   if (req.op === 'notes' && !['comments', 'reviews', 'inline'].includes(req.section)) invalid()
@@ -144,6 +147,17 @@ export async function readGitHub(
   }
   const repoPath = 'repos/' + request.repo
   switch (request.op) {
+    case 'commits': return page(repoPath + '/pulls/' + request.number + '/commits', request.page, 25, commit, 10)
+    case 'compare': {
+      const data = row(await get(repoPath + '/compare/' + request.base + '...' + request.head + '?per_page=25&page=' + request.page))
+      const { status } = data
+      if (status !== 'ahead' && status !== 'identical' && status !== 'diverged' && status !== 'behind') malformed()
+      const items = rows(data.commits).map(commit)
+      const files = request.page === 1 ? rows(data.files).map(change) : []
+      if (items.length > 25 || files.length > 300) malformed()
+      const total = count(data.total_commits)
+      return { status, total, items, files, incomplete: files.length === 300 || total > MAX_PAGES * 25 }
+    }
     case 'threads': {
       const [owner, name] = request.repo.split('/')
       const result = await cli.graphql<unknown>(

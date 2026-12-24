@@ -287,3 +287,13 @@ test('thread cursor uses a fixed query and preserves the original line', async (
   assert.equal(result.next, 'def=')
   await assert.rejects(readGitHub({ ...request, cursor: 'a b' }, {}, {}), { code: 'validation' })
 })
+
+test('history changes remain distinct and comparison page two has no file list', async () => {
+  const query = { op: 'compare', repo, base: 'a'.repeat(40), head: 'b'.repeat(40), page: 2 }
+  for (const status of ['behind', 'diverged']) {
+    const r = await readGitHub(query, {}, { api: async () => ({ status, total_commits: 0, commits: [] }) })
+    assert.equal(r.status, status)
+    assert.deepEqual(r.files, [])
+  }
+  await assert.rejects(readGitHub({ ...pr, op: 'commits', page: 11 }, {}, {}), { code: 'validation' })
+})

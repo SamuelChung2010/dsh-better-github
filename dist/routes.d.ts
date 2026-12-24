@@ -13,6 +13,7 @@ export interface Connection {
     };
 }
 interface RouteDeps {
+    marks?: ReturnType<typeof import('./baselines.js').baselines>;
     changes?(): number;
     onWrite?(): void;
     config: ResolvedConfig;
@@ -21,7 +22,7 @@ interface RouteDeps {
     workspacePath(id: string): string | undefined;
 }
 /** All route state belongs to one injection of the connection service. */
-export declare function panelRoute({ config, store, workspacePath, changes, onWrite }: RouteDeps): {
+export declare function panelRoute({ config, marks, store, workspacePath, changes, onWrite }: RouteDeps): {
     fetch: (request: Request) => Promise<Response>;
     dispose(): void;
 };

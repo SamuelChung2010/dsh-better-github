@@ -1,4 +1,4 @@
-import type { Target, Detail, Thread, Check, Note } from '../src/contracts'
+import type { Target, Detail, Commit, Change, Thread, Check, Note } from '../src/contracts'
 import type { Translate } from './locales'
 
 export interface Destination { host: string; target: Target }
@@ -14,7 +14,7 @@ export function destination(url: string): Destination | undefined {
   return { host: host.toLowerCase(), target: { repo: owner + '/' + name, kind: type.toLowerCase() === 'pull' ? 'pr' : 'issue', number: Number(raw) } }
 }
 
-export type Source = { thread: Thread } | { note: Note } | { checks: Check[] } | { description: true; comments?: Note[] }
+export type Source = { base: string; commits: Commit[]; files: Change[]; threads: Thread[] } | { thread: Thread } | { note: Note } | { checks: Check[] } | { description: true; comments?: Note[] }
 
 export function objectUrl(host: string, target: Target): string {
   return `https://${host}/${target.repo}/${target.kind === 'pr' ? 'pull' : 'issues'}/${target.number}`
@@ -104,7 +104,7 @@ function runId(host: string, repo: string, link?: string): string | undefined {
 }
 
 export function makeDraft(t: Translate, host: string, target: Target, item: Detail, source: Source): string {
-  const task = 'thread' in source ? 'threadTask' : 'checks' in source ? 'taskCheck'
+  const task = 'base' in source ? 'taskDelta' : 'thread' in source ? 'threadTask' : 'checks' in source ? 'taskCheck'
     : 'note' in source ? (target.kind === 'pr' && (source.note.path || source.note.state) ? 'taskNote' : 'taskComment')
     : target.kind === 'pr' ? 'taskPr' : 'taskIssue'
   const lines = [
@@ -114,7 +114,12 @@ export function makeDraft(t: Translate, host: string, target: Target, item: Deta
     ...(item.pull ? [t('revision') + ' ' + item.pull.sha] : []),
     '', t('safety'), quote(item.title, 240),
   ]
-  if ('thread' in source) {
+  if ('base' in source) {
+    lines.push(source.base + '...' + item.pull?.sha,
+      quote(source.commits.map(c => c.sha.slice(0, 10) + ' ' + c.title).join('\n'), 850),
+      quote(source.files.map(f => f.path).join('\n'), 850),
+      quote(source.threads.map(r => [r.id, r.path, r.line, r.comments[0]?.body.slice(0, 200)].join(' ')).join('\n'), 1100))
+  } else if ('thread' in source) {
     const thread = source.thread
     lines.push(quote('threadId=' + thread.id, 300),
       quote([thread.path, thread.line, t(thread.resolved ? 'resolved' : 'unresolved'), thread.outdated && t('outdated')].filter(Boolean).join(' · '), 400),
