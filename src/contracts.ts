@@ -109,7 +109,14 @@ export interface Thread {
   comments: { author: string; body: string }[]
   truncated: boolean
 }
+export interface Workflow { id: number; name: string; state: string; path: string }
+export interface Run { id: number; name: string; branch: string; state: string; date: string }
+export interface Job { id: number; name: string; state: string; steps: { name: string; state: string; start: string; end: string }[] }
 export interface ReadParams {
+  workflows: { repo: string; page: number }
+  runs: { repo: string; workflow: number; page: number }
+  jobs: { repo: string; run: number; page: number }
+  log: { repo: string; job: number }
   commits: Target & { page: number }
   compare: { repo: string; base: string; head: string; page: number }
   threads: Target & { cursor: string | null }
@@ -125,6 +132,10 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  workflows: Page<Workflow>
+  runs: Page<Run>
+  jobs: Page<Job>
+  log: { tail: string; truncated: boolean }
   commits: Page<Commit>
   compare: { status: 'ahead' | 'behind' | 'diverged' | 'identical'; total: number; items: Commit[]; files: Change[]; incomplete: boolean }
   threads: { items: Thread[]; next: string | null }

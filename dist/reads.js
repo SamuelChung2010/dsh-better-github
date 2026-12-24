@@ -5,6 +5,7 @@ import { GhError, ghApi, ghGraphql, ghFailure, isRepository, redact, runGh } fro
 import { change, check, commit, isSha, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js';
 const TARGET = ['repo', 'kind', 'number'];
 const FIELDS = {
+    workflows: ['repo', 'page'], runs: ['repo', 'workflow', 'page'], jobs: ['repo', 'run', 'page'], log: ['repo', 'job'],
     commits: [...TARGET, 'page'], compare: ['repo', 'base', 'head', 'page'],
     threads: [...TARGET, 'cursor'],
     releases: ['repo', 'page'],
@@ -49,6 +50,9 @@ function validate(req) {
             || (req.kind === 'issue' && (req.state === 'merged' || req.filter === 'review')))
             invalid();
     }
+    const id = req.op === 'runs' ? req.workflow : req.op === 'jobs' ? req.run : req.op === 'log' ? req.job : 1;
+    if (!Number.isSafeInteger(id) || id < 1)
+        invalid();
     if (req.op === 'commits' && (req.kind !== 'pr' || req.page > 10))
         invalid();
     if (req.op === 'compare' && (!isSha(req.base) || !isSha(req.head)))
@@ -153,6 +157,42 @@ export async function readGitHub(request, opts, cli = { graphql: ghGraphql, api:
     }
     const repoPath = 'repos/' + request.repo;
     switch (request.op) {
+        case 'workflows':
+        case 'runs':
+        case 'jobs': {
+            const path = request.op === 'workflows' ? 'workflows' : request.op === 'runs'
+                ? 'workflows/' + request.workflow + '/runs' : 'runs/' + request.run + '/jobs';
+            const result = row(await get(repoPath + '/actions/' + path + '?per_page=25&page=' + request.page));
+            const data = rows(result[request.op === 'runs' ? 'workflow_runs' : request.op]);
+            if (data.length > 25)
+                malformed();
+            const total = count(result.total_count);
+            const more = data.length > 0 && request.page * 25 < total && request.page < MAX_PAGES;
+            const state = (d) => text(d.conclusion ?? d.status).slice(0, 50);
+            if (request.op === 'workflows')
+                return { more, items: data.map(d => ({
+                        id: count(d.id, 1), name: text(d.name), state: text(d.state), path: text(d.path),
+                    })) };
+            if (request.op === 'runs')
+                return { more, items: data.map(d => ({
+                        id: count(d.id, 1), name: text(d.display_title || d.name), branch: text(d.head_branch ?? ''), state: state(d), date: text(d.created_at),
+                    })) };
+            return { more, items: data.map(d => ({
+                    id: count(d.id, 1), name: text(d.name), state: state(d),
+                    steps: rows(d.steps ?? []).map(s => ({ name: text(s.name), state: state(s), start: text(s.started_at ?? ''), end: text(s.completed_at ?? '') })),
+                })) };
+        }
+        case 'log': {
+            const result = await cli.run(['api', repoPath + '/actions/jobs/' + request.job + '/logs',
+                '--hostname', githubHost(opts.host), '--method', 'GET'], { ...opts, logTailChars: 48000 });
+            if (result.code) {
+                const error = ghFailure(result);
+                if (error.code === 'not-found' || /HTTP 410/u.test(result.stderr))
+                    throw new GhError('expiredLog', 'Log unavailable');
+                throw error;
+            }
+            return { tail: result.stdout, truncated: !!result.truncated };
+        }
         case 'commits': return page(repoPath + '/pulls/' + request.number + '/commits', request.page, 25, commit, 10);
         case 'compare': {
             const data = row(await get(repoPath + '/compare/' + request.base + '...' + request.head + '?per_page=25&page=' + request.page));

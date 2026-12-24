@@ -12,7 +12,7 @@ const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
 const output = resolve(root, '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
+const scenarios = { actions, releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('importIssue') || include('session') || include('approvals') ? await createModel() : undefined
@@ -98,6 +98,28 @@ async function dimensions(node) {
     const { fontSize, fontWeight, lineHeight } = getComputedStyle(element)
     return { x, y, width, height, fontSize, fontWeight, lineHeight }
   })
+}
+
+async function actions() {
+  await open()
+  await launch()
+  await item(128).waitFor()
+  await button('Actions').click()
+  await button(/ci.yml/u).click()
+  await button(/Verify keyboard navigation/u).click()
+  await text('Test navigation').waitFor()
+  assert.equal((await h.fake.calls()).filter(c => c.target.endsWith('/logs')).length, 0)
+  await button('查看日志').click()
+  await panel().locator('.bgh-log').waitFor()
+  assert.doesNotMatch(await panel().innerText(), /hidden-test/u)
+  await fits()
+  await capture('actions')
+  await button('分析失败的检查').click()
+  await dialog().waitFor()
+  assert.match(await dialog().innerText(), /Expected focus/u)
+  await page.keyboard.press('Escape')
+  await dialog().waitFor({ state: 'hidden' })
+  assert.equal(await writes(), 0)
 }
 
 async function releases() {
@@ -256,6 +278,10 @@ async function browse() {
   await button('检查').click()
   await button('分析失败的检查').waitFor()
   await capture('checks')
+  await button('查看运行').first().click()
+  await text('Test navigation').waitFor()
+  await button('返回', detail()).click()
+  await button('分析失败的检查').waitFor()
   await fits()
   const idle = (await h.fake.calls()).length
   await page.waitForTimeout(1250)

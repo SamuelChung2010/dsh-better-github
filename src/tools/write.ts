@@ -272,10 +272,10 @@ export function workflowTool(runtime: ToolRuntime): ToolDefinitionLike {
         }
       }
       if (action === 'logs') {
-        const response = await runGh(['run', 'view', String(runId), '-R', repo, failedOnly ? '--log-failed' : '--log'], opts)
+        const response = await runGh(['run', 'view', String(runId), '-R', repo, failedOnly ? '--log-failed' : '--log'], { ...opts, logTailChars: runtime.config.maxReadChars })
         if (response.code !== 0) throw ghFailure(response)
         const size = Math.max(1, runtime.config.maxReadChars - 250)
-        return { ...result, runId, truncated: response.stdout.length > size, log: response.stdout.slice(-size) }
+        return { ...result, runId, truncated: !!response.truncated || response.stdout.length > size, log: response.stdout.slice(-size) }
       }
       if (action === 'rerun') {
         await ghApi(prefix + 'runs/' + String(runId) + (failedOnly ? '/rerun-failed-jobs' : '/rerun'), { ...opts, method: 'POST' })

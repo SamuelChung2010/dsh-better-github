@@ -207,6 +207,17 @@ function read(state, path, params) {
     } else unsupported()
     return { total_count: hits.length, incomplete_results: false, items: page(hits, params, 1000) }
   }
+  if (path.startsWith('repos/octo-lab/harbor/actions/')) {
+    const route = path.split('/actions/')[1]
+    const run = { id: 201, display_title: 'Verify keyboard navigation', head_branch: 'feat/session-search', created_at: now, conclusion: 'failure' }
+    const job = { id: 301, name: 'Keyboard navigation (Windows)', conclusion: 'failure',
+      steps: [{ name: 'Checkout', conclusion: 'success' }, { name: 'Test navigation', conclusion: 'failure' }] }
+    if (route === 'workflows') return { total_count: 1, workflows: [{ id: 101, name: 'CI', state: 'active', path: '.github/workflows/ci.yml' }] }
+    if (route === 'workflows/101/runs') return { total_count: 1, workflow_runs: [run] }
+    if (route === 'runs/201/jobs') return { total_count: 1, jobs: [job] }
+    if (route === 'jobs/301/logs') return 'Setup completed\nAPI_KEY=hidden-test\nTest navigation\n##[error]Expected focus on search input\nExit code 1'
+    fail()
+  }
   const commit = sha => ({ sha, commit: { message: 'Improve keyboard navigation' } })
   if (path.startsWith('repos/octo-lab/harbor/compare/')) {
     const [base, head] = path.split('/').at(-1).split('...')

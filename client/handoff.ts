@@ -1,4 +1,4 @@
-import type { Target, Detail, Commit, Change, Thread, Check, Note } from '../src/contracts'
+import type { Target, Detail, Job, Commit, Change, Thread, Check, Note } from '../src/contracts'
 import type { Translate } from './locales'
 
 export interface Destination { host: string; target: Target }
@@ -96,7 +96,7 @@ function discussion(t: Translate, comments: Note[]): string[] {
 }
 
 /** The checks API can also link to third-party CI. Never forward the URL or its query. */
-function runId(host: string, repo: string, link?: string): string | undefined {
+export function runId(host: string, repo: string, link?: string): string | undefined {
   const prefix = `https://${host}/${repo}/actions/runs/`
   if (!link || !link.toLowerCase().startsWith(prefix.toLowerCase())) return
   const id = /^([1-9]\d{0,15})(?:\/(?:job|attempts)\/[1-9]\d*)?\/?(?:[?#].*)?$/u.exec(link.slice(prefix.length))?.[1]
@@ -140,4 +140,21 @@ export function makeDraft(t: Translate, host: string, target: Target, item: Deta
     if (source.comments?.length) lines.push(...discussion(t, source.comments))
   }
   return limit(lines.join('\n').trimEnd(), 4096)
+}
+
+export function logDraft(t: Translate, repo: string, run: number, job: Job, tail: string) {
+  const failed = job.steps.filter(step => step.state === 'failure' || step.state === 'timed_out')
+  if (!failed.length) return
+  const lines = tail.split('\n')
+  const timed = lines.filter(line => {
+    const date = Date.parse(line.split(' ', 1)[0]!)
+    return failed.some(s => date >= Date.parse(s.start) && date <= Date.parse(s.end) + 999)
+  })
+  const error = lines.findLastIndex(line => /##\[error\]|::error\b/iu.test(line))
+  const excerpt = timed.length ? timed.slice(-12) : error >= 0 ? lines.slice(Math.max(0, error - 4), error + 3) : []
+  return limit([
+    'Actions · ' + repo + ' · runId=' + run + ' · jobId=' + job.id, t('logTask'), t('safety'),
+    quote(job.name + ' / ' + failed.map(s => s.name).join(', '), 500),
+    quote(excerpt.join('\n').slice(-1800), 2000),
+  ].join('\n'), 4096)
 }

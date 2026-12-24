@@ -8,7 +8,8 @@ import type { Target, Change } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead } from './data'
 import { Copy, Dialog, Dropdown, IconButton, Loading, Markdown, More, Notice, retryRead, timeText, useT } from './ui'
-import { makeDraft, objectUrl, type Source } from './handoff'
+import { Jobs } from './actions'
+import { runId, makeDraft, objectUrl, type Source } from './handoff'
 
 import { Incremental } from './incremental'
 import { Threads } from './threads'
@@ -201,9 +202,11 @@ function Files({ ctx, target }: Props) {
 
 function Checks({ ctx, target, handoff }: Props & { handoff(s: Source): void }) {
   const t = useT()
+  const [run, select] = React.useState<number>()
   const { value, error, retry } = useRead<'checks'>(ctx.login, { op: 'checks', ...target }, ctx.revision)
   if (error) return <Notice error={error} retry={retryRead(error, retry, ctx.refresh)} />
   if (!value) return <Loading />
+  if (run) return <Jobs ctx={ctx} repo={target.repo} run={run} back={() => select(undefined)} />
   if (!value.length) return <p className="bgh-message">{t('noChecks')}</p>
   return <div className="bgh-stack">
     {value.some(x => x.bucket === 'fail') &&
@@ -212,6 +215,8 @@ function Checks({ ctx, target, handoff }: Props & { handoff(s: Source): void }) 
     {value.map((check, index) => <div key={index} className="bgh-check">
       <span data-state={check.bucket}>{t(check.bucket === 'cancel' ? 'cancelCheck' : check.bucket)}</span>
       <strong>{[check.workflow, check.name].filter(Boolean).join(' / ')}</strong>
+      {check.bucket === 'fail' && runId(ctx.status.host, target.repo, check.link) &&
+        <Button size="sm" onClick={() => select(Number(runId(ctx.status.host, target.repo, check.link)!.slice(6)))}>{t('viewRun')}</Button>}
       {check.link && <CheckLink href={check.link} name={check.name} host={ctx.status.host} />}
     </div>)}
   </div>

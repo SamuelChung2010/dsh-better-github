@@ -2,6 +2,8 @@
  * The only process boundary for GitHub requests. The GitHub CLI owns the
  * credentials and transports structured request bodies on standard input.
  */
+import { StringDecoder } from 'node:string_decoder';
+import { stripVTControlCharacters } from 'node:util';
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { githubHost } from './config.js';
@@ -53,6 +55,54 @@ export function redact(text, secrets = []) {
         .replace(/(https?:\/\/)[^/\s"@<>]+@/giu, '$1[REDACTED]@')
         .replace(/\b(Bearer|authorization:\s*Basic)\s+[\w.+/=-]{8,}/giu, '$1 [REDACTED]')
         .replace(SIGNATURE, '$1[REDACTED]');
+}
+// Keep a bounded suffix of sanitized lines. Decode across chunk boundaries and
+// track PEM state even after the opening marker has fallen out of the window.
+function logTail(limit, secrets) {
+    const decoder = new StringDecoder('utf8');
+    let pending = '', tail = '';
+    let privateKey = false, overflow = false, truncated = false;
+    function line(raw) {
+        if (overflow || raw.length > 65536) {
+            overflow = false;
+            truncated = true;
+            return '[…]';
+        }
+        const clean = stripVTControlCharacters(raw).replace(/[\p{Cc}\p{Cf}]/gu, '');
+        if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/u.test(clean))
+            privateKey = true;
+        if (privateKey) {
+            if (/-----END [A-Z0-9 ]*PRIVATE KEY-----/u.test(clean))
+                privateKey = false;
+            return '[REDACTED]';
+        }
+        return redact(clean, secrets)
+            .replace(/\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{35}|sk-[\w-]{16,}|xox[baprs]-[\w-]{10,})\b/gu, '[REDACTED]')
+            .replace(/(\b[\w.-]{0,80}(?:password|passwd|token|secret|api[_-]?key|access[_-]?key(?:[_-]?id)?|accountkey|authorization|credential|private[_-]?key)["']?\s*[:=]\s*).*/giu, '$1[REDACTED]');
+    }
+    function append(value) {
+        tail += value;
+        if (tail.length > limit) {
+            truncated = true;
+            tail = tail.slice(-limit);
+        }
+    }
+    return {
+        push(chunk) {
+            const lines = (pending + decoder.write(chunk)).split('\n');
+            pending = lines.pop();
+            if (lines.length)
+                append(lines.map(line).join('\n') + '\n');
+            if (pending.length > 65536) {
+                overflow = true;
+                pending = '';
+            }
+        },
+        finish() {
+            append(line(pending + decoder.end()));
+            return { stdout: tail.replace(/^[\uDC00-\uDFFF]/u, ''), truncated };
+        },
+    };
 }
 function failureDetail(code) {
     switch (code) {
@@ -163,6 +213,7 @@ export async function runGh(args, opts = {}) {
         }
         let settled = false;
         let inputError = false;
+        const log = opts.logTailChars ? logTail(opts.logTailChars, secrets) : undefined;
         const output = [];
         let bytes = 0;
         let stderr = '';
@@ -191,6 +242,8 @@ export async function runGh(args, opts = {}) {
         child.stdout.on('data', (chunk) => {
             if (settled)
                 return;
+            if (log)
+                return log.push(chunk);
             bytes += chunk.length;
             if (bytes > max) {
                 fail(new GhError('output-limit', 'GitHub returned too much data. Request a smaller page or a narrower query.'));
@@ -215,7 +268,7 @@ export async function runGh(args, opts = {}) {
             cleanup();
             resolve({
                 code: code ?? -1,
-                stdout: redact(Buffer.concat(output, bytes).toString('utf8'), secrets),
+                ...(log ? log.finish() : { stdout: redact(Buffer.concat(output, bytes).toString('utf8'), secrets) }),
                 stderr: redact(stderr, secrets),
             });
         });

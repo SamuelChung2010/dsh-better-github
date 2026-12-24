@@ -465,3 +465,5 @@
 
 .bgh-check .bgh-link { align-items: center; min-width: 0; max-width: 55%; gap: 4px; overflow-wrap: anywhere; }
 .bgh-check .bgh-link svg { flex: none; }
+
+.bgh-log { max-height: 42vh; overflow: auto; }

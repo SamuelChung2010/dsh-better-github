@@ -28,3 +28,18 @@ test('PR commit selection and comparison use full hashes without remote writes',
   assert.equal((await call({ ...query, head: 'main' })).code, 'validation')
   assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
 })
+
+test('Actions hierarchy is read-only and redacts before returning text', async t => {
+  const { call, fake } = await fixture(t, { readOnly: true })
+  const first = async data => (await call({ repo, page: 1, ...data })).value.items[0]
+  const workflow = await first({ op: 'workflows' })
+  const run = await first({ op: 'runs', workflow: workflow.id })
+  const job = await first({ op: 'jobs', run: run.id })
+  assert.equal(job.steps[1].state, 'failure')
+  const log = await call({ repo, op: 'log', job: job.id })
+  assert.match(log.value.tail, /REDACTED/u)
+  assert.doesNotMatch(log.value.tail, /hidden-test/u)
+  assert.equal((await call({ repo, op: 'log', job: 999 })).code, 'expiredLog')
+  assert.equal((await call({ repo, op: 'log', job: '--help' })).code, 'validation')
+  assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
+})

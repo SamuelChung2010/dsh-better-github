@@ -26,6 +26,8 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
   const paths = new Map([[search, 200], [create, 201], ['/unauthorized', 401], ['/forbidden', 403]])
   const oldRepo = '/repos/octo-lab/old-harbor'
   const current = '/repositories/42'
+  paths.set('/job/logs', 302)
+  paths.set('/plain', 200)
   paths.set(oldRepo, 301)
   paths.set(current, 200)
   const requests = []
@@ -42,6 +44,8 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
     for await (const chunk of req) body += chunk
     requests.push({ method: req.method, url: req.url, type: req.headers['content-type'], body })
     const status = paths.get(req.url)
+    if (req.url === '/job/logs') return res.writeHead(302, { Location: '/plain' }).end()
+    if (req.url === '/plain') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('job log')
     if (req.url === oldRepo) return res.writeHead(301, { Location: current }).end()
     res.writeHead(status, { 'Content-Type': 'application/json' })
     if (req.url === current) return res.end(JSON.stringify({ full_name: 'octo-lab/harbor' }))
@@ -110,6 +114,7 @@ test('installed gh handles an empty profile, GET parameters, JSON stdin and HTTP
     assert.notEqual(result.code, 0)
     assert.ok(result.stderr.includes('HTTP ' + paths.get(path)), 'Expected the HTTP status on stderr')
   }
+  assert.equal((await request('/job/logs')).stdout.trim(), 'job log')
   const renamed = await request(oldRepo)
   assert.equal(renamed.code, 0)
   assert.equal(JSON.parse(renamed.stdout).full_name, 'octo-lab/harbor')

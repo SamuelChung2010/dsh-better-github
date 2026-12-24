@@ -195,3 +195,14 @@ test('child exiting early during a large stdin write is handled without an unhan
   const result = await runGh(['api', 'user'], { input: 'x'.repeat(4 * 1024 * 1024) })
   assert.equal(result.code, 1)
 })
+
+test('streamed logs redact across chunks, ANSI and PEM boundaries', async t => {
+  nodeChild(t, `process.stdout.write('-----BEGIN PRIVATE KEY-----\\n' + 'x'.repeat(1024).concat('\\n').repeat(8500))
+    process.stdout.write('hidden\\n-----END PRIVATE KEY-----\\nAWS_SECRET_ACCESS_KEY=hidden\\nAKIA1234567890123456\\ngh')
+    setTimeout(() => process.stdout.write('p_1234\\x1b[31m5678\\nfinal 👋'), 5)`)
+  const result = await runGh(['run', 'view'], { logTailChars: 256 })
+  assert.equal(result.truncated, true)
+  assert.ok(result.stdout.length <= 256)
+  assert.doesNotMatch(result.stdout, /hidden|1234|\x1b|5678/u)
+  assert.match(result.stdout, /final 👋$/u)
+})

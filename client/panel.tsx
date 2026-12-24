@@ -7,6 +7,7 @@ import type { Key, Translate } from './locales'
 import { IssueGlyph, Language, Loading, More, Notice, useT, Dropdown, Search, timeText, Link } from './ui'
 import { PanelReads, scopeKey, type PanelMemory } from './cache'
 import { ReadCache, useSearchTerm, usePages, useRead } from './data'
+import { Actions } from './actions'
 import { ReleaseList } from './releases'
 import { Account, Connect, RepositoryPicker } from './connection'
 import { DetailPage, type Section } from './detail'
@@ -34,7 +35,7 @@ export interface Navigation extends Omit<ListQuery, 'page'> {
   workspaceRepo: string | null
   number?: number
   section?: Section
-  releases?: boolean
+  extra?: 'releases' | 'actions'
 }
 
 export interface PanelContext {
@@ -169,8 +170,8 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
               aria-label={t('accounts') + ' · ' + login} className="bgh-login"><span>{login}</span></Button>
             <Button variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={14} />}
               aria-label={t('refresh')} className="bgh-refresh" onClick={refresh}><span>{t('refresh')}</span></Button>
-            {nav.releases && repo
-              ? <Link href={'https://' + status.host + '/' + repo + '/releases'}>{t('viewWeb')}</Link>
+            {nav.extra && repo
+              ? <Link href={'https://' + status.host + '/' + repo + '/' + nav.extra}>{t('viewWeb')}</Link>
               : create}
           </div>
         </header>
@@ -198,7 +199,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
     </div>}
     {dialog === 'account' && <Account status={status} close={close} refresh={refresh} />}
     {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} current={repo} close={close} select={name => {
-      if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, releases: nav.releases })
+      if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, extra: nav.extra })
       close()
     }} />}
     {typeof dialog === 'object' && <Editor ctx={ctx} repo={repo} mode={dialog} close={close} success={value => {
@@ -227,28 +228,28 @@ function Catalog({ nav, ctx, update, open }: {
   const { term, waiting } = search
   const numbered = /^#?([1-9]\d{0,9})$/u
   const direct = numbered.exec(nav.query.trim())?.[1]
-  const page = usePages<'list'>(ctx.login, nav.releases || direct || waiting ? null : {
+  const page = usePages<'list'>(ctx.login, nav.extra || direct || waiting ? null : {
     op: 'list', repo, kind, state, filter, sort, query: term,
   }, ctx.revision)
   React.useEffect(() => {
-    if (nav.releases || !search.submitted || page.loading) return
+    if (nav.extra || !search.submitted || page.loading) return
     search.cancel()
     if (!page.error && page.items[0]) open(page.items[0].number)
   })
-  const tab = nav.releases ? 'releases' : kind
-  const switchKind = (next: Kind | 'releases') => {
+  const tab = nav.extra ?? kind
+  const switchKind = (next: Kind | 'releases' | 'actions') => {
     search.cancel()
-    if (next === 'releases') update({ releases: true })
-    else if (next === kind) update({ releases: false })
-    else update({ releases: false, kind: next, state: 'open', filter: 'all', query: '' })
+    if (next === 'releases' || next === 'actions') update({ extra: next })
+    else if (next === kind) update({ extra: undefined })
+    else update({ extra: undefined, kind: next, state: 'open', filter: 'all', query: '' })
   }
   return <>
     <div className="bgh-filters">
       <div className="bgh-tabs" role="group" aria-label={t('type')}>
-        {(['issue', 'pr', 'releases'] as const).map(value => <Button size="sm" key={value} className="bgh-tab"
+        {(['issue', 'pr', 'releases', 'actions'] as const).map(value => <Button size="sm" key={value} className="bgh-tab"
           aria-pressed={tab === value} onClick={() => switchKind(value)}>{t(value)}</Button>)}
       </div>
-      {!nav.releases && <div className="bgh-controls">
+      {!nav.extra && <div className="bgh-controls">
         <Dropdown label={t('status')} value={state} select={state => update({ state })}
           items={filters(t, { open: 'open', closed: 'closed', merged: 'merged', all: 'all' }).filter(x => kind === 'pr' || x.id !== 'merged')} />
         <Dropdown label={t('filter')} value={filter} select={filter => update({ filter })}
@@ -257,7 +258,7 @@ function Catalog({ nav, ctx, update, open }: {
           items={filters(t, { updated: 'updated', created: 'created', comments: 'mostComments' })} />
       </div>}
     </div>
-    {nav.releases ? <ReleaseList ctx={ctx} repo={repo} /> : <>
+    {nav.extra === 'actions' ? <Actions ctx={ctx} repo={repo} /> : nav.extra ? <ReleaseList ctx={ctx} repo={repo} /> : <>
     <Search value={nav.query} label={t(kind === 'issue' ? 'findIssue' : 'findPull')} change={query => update({ query })}
       submit={direct ? () => open(Number(direct)) : search.submit} cancel={search.cancel} />
     {direct && <Button size="sm" className="bgh-direct" onClick={event => open(Number(direct), event.currentTarget)}>

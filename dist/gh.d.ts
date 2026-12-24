@@ -6,8 +6,10 @@ export interface GhOptions {
     input?: string;
     /** Hard output bound, in bytes. Never parse or return partial JSON. */
     maxBytes?: number;
+    logTailChars?: number;
 }
 export interface GhResult {
+    truncated?: boolean;
     stdout: string;
     stderr: string;
     code: number;

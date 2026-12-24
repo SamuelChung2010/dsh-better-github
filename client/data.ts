@@ -5,7 +5,7 @@ import { errorKey, type Key } from './locales'
 
 type Operation = keyof PanelParams
 type Query<K extends Operation> = { op: K } & PanelParams[K]
-type PageOp = 'commits' | 'releases' | 'list' | 'repos' | 'notes' | 'files' | 'labels' | 'assignees'
+type PageOp = 'workflows' | 'runs' | 'jobs' | 'commits' | 'releases' | 'list' | 'repos' | 'notes' | 'files' | 'labels' | 'assignees'
 type Row<K extends PageOp> = PanelResults[K]['items'][number]
 
 function rowId(item: Row<PageOp>) {
@@ -57,7 +57,7 @@ export async function request<K extends Operation>(login: string | undefined, da
 }
 
 export const ReadCache = React.createContext<PanelReads | undefined>(undefined)
-const cacheable = new Set<Operation>(['commits', 'compare', 'threads', 'releases', 'list', 'detail', 'notes', 'files', 'checks'])
+const cacheable = new Set<Operation>(['workflows', 'runs', 'jobs', 'commits', 'compare', 'threads', 'releases', 'list', 'detail', 'notes', 'files', 'checks'])
 
 interface Load<T> { key: string; value?: T; error?: Key }
 
