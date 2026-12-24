@@ -2,7 +2,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, join, resolve, dirname } from 'node:path'
+import { delimiter, basename, join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
@@ -12,6 +12,12 @@ const execute = promisify(execFile)
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 
 async function executable() {
+  if (process.env.BGH_DSH_CLI) {
+    const bin = process.env.BGH_DSH_BIN || process.execPath
+    const cli = resolve(process.env.BGH_DSH_CLI)
+    await access(cli)
+    return [bin, cli]
+  }
   if (process.platform !== 'win32' || process.env.BGH_DSH_BIN) {
     return [process.env.BGH_DSH_BIN || 'dsh']
   }
@@ -47,6 +53,12 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
   env.npm_config_cache = join(base, 'cache')
   env.npm_config_offline = 'true'
   env.GIT_ALLOW_PROTOCOL = 'file'
+  if (process.env.BGH_DSH_CLI) {
+    // Keep the fixture gh ahead of Node and the system PATH.
+    const parts = env.PATH.split(delimiter)
+    parts.splice(1, 0, dirname(cmd))
+    env.PATH = parts.join(delimiter)
+  }
   if (args.includes('--expose-internals')) env.ELECTRON_RUN_AS_NODE = '1'
   const opts = { cwd, env, windowsHide: true, timeout: 90000 }
   const { stdout } = await execute('gh', ['--version'], opts)
@@ -56,6 +68,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
   const patch = join(base, 'visual.yml')
   await writeFile(patch, JSON.stringify([
     { id: 'workspace-controller', config: { documentsDirectory: docs } },
+    ...(process.env.BGH_DSH_CLI ? [{ id: 'remote-config', disabled: true }] : []),
     ...patches,
   ]))
   const cli = (...params) => execute(cmd, [...args, ...params], opts)
@@ -68,7 +81,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
       { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     return new Promise((ok, no) => {
       let capture = ''
-      const timeout = setTimeout(() => no(new Error('DSH start timed out. ' + logs.join('\n').slice(-1000))), 45000)
+      const timeout = setTimeout(() => no(new Error('DSH start timed out. ' + logs.join('\n').slice(-1000))), process.env.BGH_DSH_CLI ? 150000 : 45000)
       for (const stream of [server.stdout, server.stderr]) stream.on('data', data => {
         capture = (capture + data).slice(-16384)
         const ready = /http:\/\/127\.0\.0\.1:\d+\/\?token=[\w.-]+/u.exec(capture)
@@ -96,7 +109,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
       headless: true,
     })
     const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, locale: 'zh-CN', colorScheme: 'light', ...settings })
-    page.setDefaultTimeout(12000)
+    page.setDefaultTimeout(process.env.BGH_DSH_CLI ? 30000 : 12000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => {

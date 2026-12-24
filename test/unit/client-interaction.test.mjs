@@ -24,7 +24,7 @@ const defaults = {
 async function mount(t, responses = {}, configure, composer, clock = Date) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' })
   const { window } = dom, { document } = window
-  const env = { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
+  const env = { window, document, localStorage: window.localStorage, Element: window.Element, HTMLElement: window.HTMLElement,
     navigator: window.navigator, IS_REACT_ACT_ENVIRONMENT: true, requestAnimationFrame: fn => fn() }
   const saved = new Map()
   for (const [name, value] of Object.entries(env)) {
@@ -668,4 +668,64 @@ test('a number entered before identity resolves bypasses the initial list and re
   assert.deepEqual(calls.map(x => x.op), ['status', 'detail'])
   assert.equal(quotes.length, 1)
   assert.equal(get('.bgh-loading'), null)
+})
+
+const revision = { ...issue, pull: { sha: 'b'.repeat(40), head: 'topic', base: 'main', files: 1, additions: 3, deletions: 2 } }
+test('only my submitted reviews seed a baseline and the browser fallback survives switching tabs', async t => {
+  const base = 'a'.repeat(40)
+  const { calls, click, get, document, window } = await mount(t, {
+    detail: revision, baseline: () => ({ local: true, sha: null }),
+    commits: { items: [], more: false },
+    notes: { items: [
+      { body: 'mine', createdAt: issue.createdAt, id: 1, author: 'lin', state: 'COMMENTED', commit: base },
+      { body: 'other', createdAt: issue.createdAt, id: 2, author: 'mira', state: 'APPROVED', commit: 'd'.repeat(40) },
+    ], more: false },
+    compare: { status: 'diverged', total: 2, items: [], files: [] },
+  })
+  await click('PR')
+  await click(get('.bgh-list .bgh-row'))
+  assert.ok(!calls.some(x => x.op === 'baseline'))
+  await click('增量复审')
+  assert.equal(window.localStorage.length, 0)
+  assert.doesNotMatch(get('.bgh-detail').textContent, /dddddddddd/u)
+  await click([...document.querySelectorAll('button')].find(node => node.textContent.includes('aaaaaaaaaa')))
+  assert.equal(window.localStorage.length, 1)
+  assert.match(get('.bgh-detail').textContent, /分叉/u)
+  await click('评审')
+  await click('增量复审')
+  assert.match(get('.bgh-detail').textContent, /分叉/u)
+  assert.ok(!calls.some(x => x.op === 'files'))
+  assert.equal(calls.find(x => x.op === 'compare').base, base)
+})
+
+test('a missing baseline never loads the complete PR patch', async t => {
+  const { calls, click, get } = await mount(t, {
+    detail: revision, baseline: { local: false, sha: 'f'.repeat(40) }, compare: { ok: false, code: 'not-found' },
+  })
+  await click('PR')
+  await click(get('.bgh-row'))
+  await click('增量复审')
+  assert.match(get('.bgh-detail').textContent, /基准已失效/u)
+  assert.ok(!calls.some(x => x.op === 'files'))
+})
+
+test('thread filters cover loaded cursors only and hand off a single thread', async t => {
+  const thread = { id: 'A', path: 'first.ts', line: 7, resolved: true, comments: [], patch: '+hello' }
+  const { calls, click, get, host } = await mount(t, {
+    detail: revision,
+    threads: ({ cursor }) => cursor ? {
+      items: [thread, { ...thread, id: 'B', resolved: false, outdated: true, path: 'second.ts' }], next: null,
+    } : { items: [thread], next: 'cursor1' },
+  })
+  await click('PR')
+  await click(get('.bgh-row'))
+  await click('评审线程')
+  await click('加载更多')
+  assert.equal(get('.bgh-detail').querySelectorAll('.bgh-note').length, 2)
+  await click('筛选 · 全部')
+  await click('已过时')
+  assert.doesNotMatch(get('.bgh-detail').textContent, /first.ts/u)
+  await click('交给智能体处理这条意见')
+  assert.match(host.starts[0].prompt, /threadId=B/u)
+  assert.deepEqual(calls.filter(c => c.op === 'threads').map(c => c.cursor), [null, 'cursor1'])
 })

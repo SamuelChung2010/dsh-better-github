@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { closeSync, existsSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
 import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -33,6 +33,19 @@ function archivePath() {
 
 /** Read only the package metadata and the selected compiled modules, without unpacking to disk. */
 function installedModules() {
+  const modules = process.env.BGH_COMPAT_MODULES
+  if (modules) {
+    assert.ok(isAbsolute(modules), 'Use the absolute path of a trusted node_modules directory.')
+    const base = pkg => join(modules, '@deepseek-ai/dsh-' + pkg)
+    for (const pkg of ['tools', 'error', 'scope', 'util-values']) {
+      const meta = JSON.parse(readFileSync(join(base(pkg), 'package.json'), 'utf8'))
+      assert.equal(meta.name, '@deepseek-ai/dsh-' + pkg)
+      version ??= meta.version
+      assert.ok(builds.has(version))
+      assert.equal(meta.version, version)
+    }
+    return toolModules((pkg, file = 'index.js') => readFileSync(join(base(pkg), 'lib', file), 'utf8'))
+  }
   const fd = openSync(archivePath(), 'r')
   try {
     function read(offset, length) {
@@ -58,29 +71,33 @@ function installedModules() {
     assert.ok(builds.has(version), 'Review the DSH tool contract before updating this optional test.')
     assert.equal(meta.dshBuildCommit, builds.get(version), 'The installed desktop build differs from the verified revision.')
     const lib = (pkg, file = 'index.js') => source('dsh/node_modules/@deepseek-ai/dsh-' + pkg + '/lib/' + file)
-    const pipeline = lib('tools', 'pipeline.js')
-    const shared = /from "\.\/(shared-[\w-]+\.js)"/u.exec(pipeline)?.[1]
-    const check = /\b(\w+) as assertObjectJsonSchema\b/u.exec(lib('tools'))?.[1]
-    assert.ok(shared && check, 'Unsupported tool bundle layout.')
-    return {
-      check,
-      modules: new Map([
-        ['probe:pipeline', pipeline],
-        ['./' + shared, lib('tools', shared)],
-        ['@deepseek-ai/dsh-error', lib('error')],
-        ['@deepseek-ai/dsh-scope', lib('scope')],
-        ['@deepseek-ai/dsh-util-values', lib('util-values')],
-        // Scope routing only needs Cordis' filter symbol. Do not bootstrap a host or an LLM.
-        ['@deepseek-ai/cordis', "export const Context={ filter: Symbol('filter') }"],
-        ['@deepseek-ai/dsh-llm', [
-          "export { HarnessError } from '@deepseek-ai/dsh-error'",
-          "export function createToolResultMessage() { throw Error('Unexpected LLM transcript write') }",
-        ].join('\n')],
-      ]),
-      shared: './' + shared,
-    }
+    return toolModules(lib)
   } finally {
     closeSync(fd)
+  }
+}
+
+function toolModules(lib) {
+  const pipeline = lib('tools', 'pipeline.js')
+  const shared = /from "\.\/(shared-[\w-]+\.js)"/u.exec(pipeline)?.[1]
+  const check = /\b(\w+) as assertObjectJsonSchema\b/u.exec(lib('tools'))?.[1]
+  assert.ok(shared && check, 'Unsupported tool bundle layout.')
+  return {
+    check,
+    modules: new Map([
+      ['probe:pipeline', pipeline],
+      ['./' + shared, lib('tools', shared)],
+      ['@deepseek-ai/dsh-error', lib('error')],
+      ['@deepseek-ai/dsh-scope', lib('scope')],
+      ['@deepseek-ai/dsh-util-values', lib('util-values')],
+      // Scope routing only needs Cordis' filter symbol. Do not bootstrap a host or an LLM.
+      ['@deepseek-ai/cordis', "export const Context={ filter: Symbol('filter') }"],
+      ['@deepseek-ai/dsh-llm', [
+        "export { HarnessError } from '@deepseek-ai/dsh-error'",
+        "export function createToolResultMessage() { throw Error('Unexpected LLM transcript write') }",
+      ].join('\n')],
+    ]),
+    shared: './' + shared,
   }
 }
 

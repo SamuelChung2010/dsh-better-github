@@ -10,6 +10,7 @@ test('thread reads are inert and replies require an approved review', async t =>
   const thread = await read()
   assert.match(thread.patch, /filter/u)
   const reply = { number: 132, action: 'reply-thread', threadId: thread.id, body: 'Fixed' }
+  assert.notEqual((await invoke('bgh_pr_review', { ...reply, number: 131 }, true)).status, 'ok')
   assert.equal((await invoke('bgh_pr_review', reply)).kind, 'ask')
   assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
   assert.equal((await invoke('bgh_pr_review', reply, true)).status, 'ok')
@@ -50,4 +51,14 @@ test('branch history accepts only resolved commit hashes', async t => {
   const query = { repo, op: 'history', page: 1, sha: branches[1].sha }
   assert.equal((await call(query)).value.items[0].sha, query.sha)
   assert.equal((await call({ ...query, sha: 'main&per_page=900' })).code, 'validation')
+})
+
+test('thread operations cannot bypass the action allowlist', async t => {
+  const { call, invoke, fake } = await fixture(t, { allowedActions: ['issue.create'] })
+  const { id } = (await call({ ...pr, op: 'threads', cursor: null })).value.items[0]
+  for (const action of ['reply-thread', 'resolve-thread', 'unresolve-thread']) {
+    const args = { action, number: pr.number, threadId: id, ...(action === 'reply-thread' ? { body: 'Restricted' } : {}) }
+    assert.notEqual((await invoke('bgh_pr_review', args, true)).status, 'ok')
+  }
+  assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
 })

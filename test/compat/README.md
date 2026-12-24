@@ -14,11 +14,17 @@ $env:DSH_APP_ASAR = 'C:\Program Files\DeepSeek Harness\resources\app.asar'
 node --test test/compat/installed-tools.mjs
 ```
 
-本次适配的是 DeepSeek Harness Desktop `0.3.0-rc.4`，构建提交 `63fc956a03bd0f5959dc06614651ee8016a6b53e`。遇到不同版本或构建时，先核对该版本的打包结构与工具接口，再更新独立脚本。脚本内的版本检查不限制产品加载。
+当前版本为 DeepSeek Harness Desktop `0.3.0-rc.5`，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。脚本同时保留 `0.3.0-rc.4`，构建提交 `63fc956a03bd0f5959dc06614651ee8016a6b53e`。遇到不同版本或构建时，先核对该版本的打包结构与工具接口，再更新独立脚本。脚本内的版本检查不限制产品加载。
 
 脚本以只读方式打开 ASAR，在独立测试进程中加载官方工具注册表、参数校验器、调度器、作用域和 JSON 工具。它不会启动桌面应用或读写用户 Profile。测试进程会清除 GitHub 和模型相关环境变量，使用 Fake gh 拦截调用并拒绝额外子进程。
 
 验收覆盖 20 个工具的注册和参数声明，以及 `bgh_issue_create` 的审批分派。审批服务缺失、拒绝、取消、不可用时应有零次写入，单次同意时应有一次模拟写入。审批响应、Cordis 上下文和 CLI 由测试提供。此检查不覆盖用户实际点击审批卡、真实网络或仓库写入。
+
+### 独立版本验证
+
+可将 `BGH_COMPAT_MODULES` 指向受信任的独立 `node_modules` 绝对路径，再运行 `npm run test:compat`。该模式读取同一版本的 `@deepseek-ai/dsh-tools`、`dsh-error`、`dsh-scope`、`dsh-util-values`（均为同一命名空间）的 package.json 和已编译模块。它不会取代默认的 ASAR 构建校验。切回默认前移除该环境变量。
+
+独立 npm CLI 的 Web 测试可同时设置 `BGH_DSH_BIN` 为匹配的 Node 可执行文件绝对路径，`BGH_DSH_CLI` 为 `@deepseek-ai/dsh/lib/bin.js` 绝对路径。测试保留 Fake gh 在 PATH 首位，截图输出与桌面版 CLI 分开。正式安装目录和正式 Profile 均不参与。
 
 ## 真实 GitHub CLI 回环
 
@@ -32,7 +38,7 @@ node --test test/compat/installed-tools.mjs
 
 ```powershell
 npm run pack:local
-$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.3.0.tgz'
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.0.tgz'
 $env:BGH_DESKTOP_UI = '1'
 npm run test:desktop
 ```

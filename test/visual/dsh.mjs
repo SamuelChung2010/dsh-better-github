@@ -10,7 +10,7 @@ import { createModel, replyLink } from './model.mjs'
 
 const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
-const output = resolve(root, '.dsh-test/screenshots')
+const output = resolve(root, process.env.BGH_DSH_CLI ? '.dsh-test/screenshots-cli' : '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
 const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
@@ -431,6 +431,15 @@ async function appearance() {
   await page.setViewportSize({ width: 784, height: 728 })
   await fits()
   await capture('compact-pull')
+  await button('View run').first().click()
+  await button('View log').click()
+  await panel().locator('.bgh-log').waitFor()
+  await fits()
+  await capture('compact-actions')
+  await button('Threads').click()
+  await text('Unresolved', panel()).first().waitFor()
+  await fits()
+  await capture('compact-threads')
   await button('Pull requests').click()
   await button(/Switch repository/u).click()
   await text('octo-lab/keel').waitFor()
