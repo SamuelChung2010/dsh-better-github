@@ -36,6 +36,7 @@ export interface Navigation extends Omit<ListQuery, 'page'> {
   workspaceRepo: string | null
   number?: number
   section?: Section
+  recent?: string[]
   extra?: 'releases' | 'actions' | 'history'
 }
 
@@ -199,8 +200,9 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
       </div>
     </div>}
     {dialog === 'account' && <Account status={status} close={close} refresh={refresh} />}
-    {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} current={repo} close={close} select={name => {
-      if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, extra: nav.extra })
+    {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} current={repo} recent={nav.recent ?? []} close={close} select={name => {
+      if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, extra: nav.extra,
+        recent: [...new Set([name, repo, ...(nav.recent ?? [])])].filter(Boolean).slice(0, 6) })
       close()
     }} />}
     {typeof dialog === 'object' && <Editor ctx={ctx} repo={repo} mode={dialog} close={close} success={value => {

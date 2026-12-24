@@ -67,6 +67,8 @@ async function parse(request, signal) {
         if (data.refresh !== undefined && typeof data.refresh !== 'boolean')
             failure('validation');
     }
+    if (data.op === 'favorites')
+        only('repo', 'pin');
     if (data.op === 'baseline')
         only('repo', 'number', 'sha');
     if (data.op === 'preview')
@@ -155,6 +157,10 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
                 finally {
                     onWrite?.();
                 }
+            case 'favorites':
+                if (!marks)
+                    failure('storageError');
+                return marks.favorites(config.host, login, data.repo, data.pin, signal);
             case 'baseline':
                 if (!marks)
                     failure('storageError');

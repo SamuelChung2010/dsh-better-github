@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Button, IconCheckOutlineRegular, IconFolderCloseRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Status } from '../src/contracts'
-import { useSearchTerm, usePages } from './data'
+import { useRead, request, useSearchTerm, usePages } from './data'
 import { Copy, Dialog, Link, More, Search, useT } from './ui'
 
 function Command({ value, label }: { value: string; label: string }) {
@@ -42,8 +42,8 @@ export function Account({ status, close, refresh }: { status: Status; close(): v
   </Dialog>
 }
 
-export function RepositoryPicker({ status, current, select, close, refresh }: {
-  status: Status; current: string; select(name: string): void; close(): void; refresh(): void
+export function RepositoryPicker({ status, recent, current, select, close, refresh }: {
+  status: Status; recent?: string[]; current: string; select(name: string): void; close(): void; refresh(): void
 }) {
   const t = useT()
   const [text, setText] = React.useState('')
@@ -51,11 +51,32 @@ export function RepositoryPicker({ status, current, select, close, refresh }: {
   const { term, waiting } = search
   const page = usePages<'repos'>(status.login!, waiting ? null : { op: 'repos', query: term })
   const home = status.workspace.repo
-  const items = page.items.filter(item => term || item.name !== home)
+  const saved = useRead<'favorites'>(status.login!, recent ? { op: 'favorites' } : null)
+  const [override, setPins] = React.useState<string[]>()
+  const [saving, setSaving] = React.useState(false)
+  const [failed, fail] = React.useState(false)
+  const controller = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => controller.current?.abort(), [])
+  const pins = override ?? saved.value ?? []
+  const pinned = pins.some(name => name.toLowerCase() === current.toLowerCase())
+  const shortcuts = [...new Set([...pins, ...(recent ?? [])])].filter(name => name !== home)
+  const items = page.items.filter(item => term || (item.name !== home && !shortcuts.includes(item.name)))
+  async function toggle() {
+    if (saving || !current) return
+    const abort = controller.current = new AbortController()
+    setSaving(true)
+    fail(false)
+    try {
+      const list = await request<'favorites'>(status.login!, { op: 'favorites', repo: current, pin: !pinned }, abort.signal)
+      if (list) setPins(list)
+      else fail(true)
+    } catch { if (!abort.signal.aborted) fail(true) }
+    finally { if (!abort.signal.aborted) setSaving(false) }
+  }
   React.useEffect(() => {
     if (!search.submitted || page.loading) return
     search.cancel()
-    const first = (!term && home) || items[0]?.name
+    const first = (!term && (home || shortcuts[0])) || items[0]?.name
     if (first && !page.error) select(first)
   })
   const row = (name: string, meta: string) => (
@@ -68,11 +89,17 @@ export function RepositoryPicker({ status, current, select, close, refresh }: {
   return <Dialog title={t('chooseRepo')} close={close}>
     <Search focus value={text} change={setText} label={t('searchRepo')}
       submit={search.submit} cancel={search.cancel} />
+    {saved.value && current && !term && <div className="bgh-actions">
+      <Button size="sm" variant="outline" disabled={saving} onClick={toggle}>{t(pinned ? 'unpinRepo' : 'pinRepo')}</Button>
+      <span className="bgh-secondary">{current}</span>
+    </div>}
+    {(failed || saved.error) && <span role="alert">{t('storageError')}</span>}
     <ul className="bgh-repos">
       {!term && home && row(home, t('workspace'))}
+      {!term && shortcuts.map(name => row(name, t(pins.includes(name) ? 'pinned' : 'recentRepo')))}
       {items.map(item => row(item.name, [t(item.private ? 'private' : 'public'), item.description].filter(Boolean).join(' · ')))}
     </ul>
-    {!waiting && !page.loading && !page.error && !items.length && !(home && !term) && <div className="bgh-message">{t('noResults')}</div>}
+    {!waiting && !page.loading && !page.error && !items.length && !((home || shortcuts.length) && !term) && <div className="bgh-message">{t('noResults')}</div>}
     <More page={waiting ? { ...page, loading: true } : page} refresh={refresh} />
   </Dialog>
 }

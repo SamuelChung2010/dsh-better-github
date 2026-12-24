@@ -200,6 +200,7 @@ export interface Written {
   ignored: ('assignees' | 'labels')[]
 }
 export interface PanelParams extends ReadParams {
+  favorites: { repo?: string; pin?: boolean }
   baseline: { repo: string; number: number; sha?: string }
   status: { workspaceId?: string; refresh?: boolean }
   preview: { mutation: Mutation }
@@ -207,6 +208,7 @@ export interface PanelParams extends ReadParams {
   dismiss: { ticket: string }
 }
 export interface PanelResults extends ReadResults {
+  favorites: string[] | null
   baseline: { local: boolean; sha: string | null }
   status: Status
   preview: Preview

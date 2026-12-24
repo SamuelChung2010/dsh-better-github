@@ -336,6 +336,10 @@ export interface Written {
     ignored: ('assignees' | 'labels')[];
 }
 export interface PanelParams extends ReadParams {
+    favorites: {
+        repo?: string;
+        pin?: boolean;
+    };
     baseline: {
         repo: string;
         number: number;
@@ -356,6 +360,7 @@ export interface PanelParams extends ReadParams {
     };
 }
 export interface PanelResults extends ReadResults {
+    favorites: string[] | null;
     baseline: {
         local: boolean;
         sha: string | null;
