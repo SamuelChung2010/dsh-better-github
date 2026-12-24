@@ -12,7 +12,7 @@ const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
 const output = resolve(root, '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { actions, releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
+const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('importIssue') || include('session') || include('approvals') ? await createModel() : undefined
@@ -98,6 +98,23 @@ async function dimensions(node) {
     const { fontSize, fontWeight, lineHeight } = getComputedStyle(element)
     return { x, y, width, height, fontSize, fontWeight, lineHeight }
   })
+}
+
+async function history() {
+  await open()
+  await launch()
+  await item(128).waitFor()
+  await button('提交').click()
+  await text('Improve keyboard navigation').waitFor()
+  await button('对比分支').click()
+  await button('目标分支').click()
+  await choose('main')
+  await button('来源分支').click()
+  await choose('feat/session-search')
+  await panel().locator('.bgh-diff pre').first().waitFor()
+  await fits()
+  await capture('history')
+  assert.equal(await writes(), 0)
 }
 
 async function actions() {

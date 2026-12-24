@@ -43,3 +43,11 @@ test('Actions hierarchy is read-only and redacts before returning text', async t
   assert.equal((await call({ repo, op: 'log', job: '--help' })).code, 'validation')
   assert.equal((await fake.calls()).filter(c => c.writing).length, 0)
 })
+
+test('branch history accepts only resolved commit hashes', async t => {
+  const { call } = await fixture(t)
+  const branches = (await call({ repo, op: 'branches', page: 1 })).value.items
+  const query = { repo, op: 'history', page: 1, sha: branches[1].sha }
+  assert.equal((await call(query)).value.items[0].sha, query.sha)
+  assert.equal((await call({ ...query, sha: 'main&per_page=900' })).code, 'validation')
+})

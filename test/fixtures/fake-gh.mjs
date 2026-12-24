@@ -219,6 +219,11 @@ function read(state, path, params) {
     fail()
   }
   const commit = sha => ({ sha, commit: { message: 'Improve keyboard navigation' } })
+  if (path === 'repos/octo-lab/harbor/branches') return page([
+    { name: 'main', commit: commit('a'.repeat(40)) },
+    { name: 'feat/session-search', commit: commit('b'.repeat(40)) },
+  ], params)
+  if (path === 'repos/octo-lab/harbor/commits') return page([commit(params.get('sha') || 'a'.repeat(40))], params)
   if (path.startsWith('repos/octo-lab/harbor/compare/')) {
     const [base, head] = path.split('/').at(-1).split('...')
     const same = base === head

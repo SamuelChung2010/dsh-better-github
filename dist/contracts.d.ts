@@ -149,6 +149,15 @@ export interface Job {
     }[];
 }
 export interface ReadParams {
+    branches: {
+        repo: string;
+        page: number;
+    };
+    history: {
+        repo: string;
+        sha: string | null;
+        page: number;
+    };
     workflows: {
         repo: string;
         page: number;
@@ -210,6 +219,11 @@ export interface ReadParams {
     };
 }
 export interface ReadResults {
+    branches: Page<{
+        name: string;
+        sha: string;
+    }>;
+    history: Page<Commit>;
     workflows: Page<Workflow>;
     runs: Page<Run>;
     jobs: Page<Job>;

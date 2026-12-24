@@ -8,6 +8,7 @@ import { change, check, commit, isSha, count, detail, entry, label, login, malfo
 const TARGET = ['repo', 'kind', 'number']
 const FIELDS: Record<keyof ReadParams, string[]> = {
   workflows: ['repo', 'page'], runs: ['repo', 'workflow', 'page'], jobs: ['repo', 'run', 'page'], log: ['repo', 'job'],
+  branches: ['repo', 'page'], history: ['repo', 'sha', 'page'],
   commits: [...TARGET, 'page'], compare: ['repo', 'base', 'head', 'page'],
   threads: [...TARGET, 'cursor'],
   releases: ['repo', 'page'],
@@ -48,6 +49,7 @@ function validate(req: ReadRequest) {
   }
   const id = req.op === 'runs' ? req.workflow : req.op === 'jobs' ? req.run : req.op === 'log' ? req.job : 1
   if (!Number.isSafeInteger(id) || id < 1) invalid()
+  if (req.op === 'history' && req.sha !== null && !isSha(req.sha)) invalid()
   if (req.op === 'commits' && (req.kind !== 'pr' || req.page > 10)) invalid()
   if (req.op === 'compare' && (!isSha(req.base) || !isSha(req.head))) invalid()
   if (req.op === 'threads' && (req.kind !== 'pr' || (req.cursor !== null &&
@@ -180,6 +182,12 @@ export async function readGitHub(
       }
       return { tail: result.stdout, truncated: !!result.truncated }
     }
+    case 'branches': return page(repoPath + '/branches', request.page, 25, data => {
+      const sha = row(data.commit).sha
+      if (!isSha(sha)) malformed()
+      return { name: text(data.name), sha }
+    })
+    case 'history': return page(repoPath + '/commits' + (request.sha ? '?sha=' + request.sha : ''), request.page, 25, commit)
     case 'commits': return page(repoPath + '/pulls/' + request.number + '/commits', request.page, 25, commit, 10)
     case 'compare': {
       const data = row(await get(repoPath + '/compare/' + request.base + '...' + request.head + '?per_page=25&page=' + request.page))

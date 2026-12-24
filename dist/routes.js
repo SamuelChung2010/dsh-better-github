@@ -169,6 +169,8 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
             case 'runs':
             case 'jobs':
             case 'log':
+            case 'history':
+            case 'branches':
             case 'commits':
             case 'compare':
             case 'threads':

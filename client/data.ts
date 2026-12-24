@@ -5,11 +5,11 @@ import { errorKey, type Key } from './locales'
 
 type Operation = keyof PanelParams
 type Query<K extends Operation> = { op: K } & PanelParams[K]
-type PageOp = 'workflows' | 'runs' | 'jobs' | 'commits' | 'releases' | 'list' | 'repos' | 'notes' | 'files' | 'labels' | 'assignees'
+type PageOp = 'history' | 'branches' | 'workflows' | 'runs' | 'jobs' | 'commits' | 'releases' | 'list' | 'repos' | 'notes' | 'files' | 'labels' | 'assignees'
 type Row<K extends PageOp> = PanelResults[K]['items'][number]
 
 function rowId(item: Row<PageOp>) {
-  return typeof item === 'string' ? item : 'sha' in item ? item.sha : 'number' in item ? item.number
+  return typeof item === 'string' ? item : 'sha' in item ? 'name' in item ? item.name : item.sha : 'number' in item ? item.number
     : 'id' in item ? item.id : 'path' in item ? item.path : item.name
 }
 
@@ -57,7 +57,7 @@ export async function request<K extends Operation>(login: string | undefined, da
 }
 
 export const ReadCache = React.createContext<PanelReads | undefined>(undefined)
-const cacheable = new Set<Operation>(['workflows', 'runs', 'jobs', 'commits', 'compare', 'threads', 'releases', 'list', 'detail', 'notes', 'files', 'checks'])
+const cacheable = new Set<Operation>(['history', 'branches', 'workflows', 'runs', 'jobs', 'commits', 'compare', 'threads', 'releases', 'list', 'detail', 'notes', 'files', 'checks'])
 
 interface Load<T> { key: string; value?: T; error?: Key }
 

@@ -73,6 +73,11 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
   const status = await request({ op: 'status' })
   assert.equal(status.login, 'lin')
   assert.equal(status.workspace.repo, 'octo-lab/harbor')
+  const mark = { op: 'baseline', repo: status.workspace.repo, number: 132 }
+  assert.deepEqual(await request(mark), { local: false, sha: null })
+  await request({ ...mark, sha: 'a'.repeat(40) })
+  assert.equal((await request(mark)).sha, 'a'.repeat(40))
+  assert.equal((await request({ op: 'workflows', repo: status.workspace.repo, page: 1 })).items[0].id, 101)
   const target = { kind: 'issue', repo: status.workspace.repo, number: 128 }
   assert.equal((await request({ op: 'detail', ...target })).number, 128)
   const preview = await request({ op: 'preview', mutation: { type: 'comment', ...target, body: '已复测中文输入法，选词后焦点仍在搜索框中。' } })

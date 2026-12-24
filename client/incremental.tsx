@@ -91,6 +91,7 @@ export function Comparison({ ctx, repo, base, head, review }: {
   if (!data) return <Loading />
   if (data.status === 'identical') return <p className="bgh-message">{t('identical')}</p>
   if (review && data.status !== 'ahead') return <p className="bgh-message">{t('rewritten')}</p>
+  if (data.status === 'behind') return <p className="bgh-message">{t('behindRef')}</p>
   const items = past ? past.items.concat(next.value?.items ?? []) : data.items
   const related = threads.items.filter(r => !r.resolved && data.files.some(f => f.path === r.path || f.previous === r.path))
   const page = past?.page ?? 1
@@ -100,9 +101,10 @@ export function Comparison({ ctx, repo, base, head, review }: {
       <span className="bgh-secondary">{t('unresolved')} · {related.length} · {t('loadedOnly')}</span>
     </div>}
     {review && <More page={threads} refresh={ctx.refresh} />}
+    {data.status === 'diverged' && <p className="bgh-secondary">{t('diverged')}</p>}
     {data.incomplete && <p className="bgh-secondary">{t('partialDiff')}</p>}
     <h2 className="bgh-subhead">{t('commits')} · {items.length}/{data.total}</h2>
-    {items.map(c => <div key={c.sha} className="bgh-inline"><code>{c.sha.slice(0, 10)}</code> {c.title}</div>)}
+    {items.map(c => <div key={c.sha} className="bgh-actions"><code>{c.sha.slice(0, 10)}</code> {c.title}</div>)}
     <More refresh={ctx.refresh} page={{ loading: !!past && !next.value && !next.error, error: next.error, retry: next.retry,
       more: items.length < data.total && page < 1000, load: () => set({ items, page: page + 1 }) }} />
     <h2 className="bgh-subhead">{t('files')} · {data.files.length}</h2>

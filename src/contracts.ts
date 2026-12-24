@@ -113,6 +113,8 @@ export interface Workflow { id: number; name: string; state: string; path: strin
 export interface Run { id: number; name: string; branch: string; state: string; date: string }
 export interface Job { id: number; name: string; state: string; steps: { name: string; state: string; start: string; end: string }[] }
 export interface ReadParams {
+  branches: { repo: string; page: number }
+  history: { repo: string; sha: string | null; page: number }
   workflows: { repo: string; page: number }
   runs: { repo: string; workflow: number; page: number }
   jobs: { repo: string; run: number; page: number }
@@ -132,6 +134,8 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  branches: Page<{ name: string; sha: string }>
+  history: Page<Commit>
   workflows: Page<Workflow>
   runs: Page<Run>
   jobs: Page<Job>
