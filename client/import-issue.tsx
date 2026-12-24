@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Button, IconCheckCircleOutlineRegular, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { Entry, Status, Target } from '../src/contracts'
+import type { Entry, Kind, Status, Target } from '../src/contracts'
 import { Connect, RepositoryPicker } from './connection'
 import { usePages, useRead, useSearchTerm } from './data'
 import { issueLookup, issueQuote, objectUrl } from './handoff'
@@ -28,7 +28,7 @@ export interface ImportContext {
 
 interface Binding {
   originId: string
-  listen(open: () => void): () => void
+  listen(open: (kind: Kind) => void): () => void
 }
 interface Composer extends WorkspaceHooks, Binding {
   t: Translate
@@ -41,7 +41,7 @@ export function installImport(ctx: ImportContext, locale: string, t: Translate, 
   ctx.inject(['commandUi', 'slots'], scope => {
     const name = 'conversation.input.overlay'
     scope.slots.inject(name, () => {
-      const openers = new Map<string, () => void>()
+      const openers = new Map<string, (kind: Kind) => void>()
       const release = scope.slots.register({
         name, id: locale + '.import', locale,
         inject: originId => ({
@@ -52,42 +52,43 @@ export function installImport(ctx: ImportContext, locale: string, t: Translate, 
           },
         }),
       }, ImportOverlay)
-      const unregister = scope.commandUi.register({
-        name: 'github-issue', label: () => t('importIssue'), description: () => t('importHint'), icon,
+      const unregister = (['issue', 'pr'] as const).map(kind => scope.commandUi.register({
+        name: 'github-' + kind, label: () => t(kind === 'pr' ? 'importPr' : 'importIssue'),
+        description: () => t(kind === 'pr' ? 'prHint' : 'importHint'), icon,
         available: ({ sessionId }) => openers.has(sessionId),
-        ui: { kind: 'action', run: ({ sessionId }) => openers.get(sessionId)?.() },
-      })
-      return () => { unregister(); openers.clear(); release() }
+        ui: { kind: 'action', run: ({ sessionId }) => openers.get(sessionId)?.(kind) },
+      }))
+      return () => { unregister.forEach(stop => stop()); openers.clear(); release() }
     })
   })
 }
 
 function ImportOverlay(props: Composer) {
-  const [active, setActive] = React.useState<string>()
+  const [active, setActive] = React.useState<{ originId: string; kind: Kind }>()
   const { originId, listen } = props
-  React.useLayoutEffect(() => listen(() => setActive(originId)), [originId, listen])
-  if (active !== originId) return null
+  React.useLayoutEffect(() => listen(kind => setActive({ originId, kind })), [originId, listen])
+  if (active?.originId !== originId) return null
   return <Language.Provider value={props.t}>
-    <ImportDialog composer={props} close={() => setActive(undefined)} />
+    <ImportDialog key={active.kind} kind={active.kind} composer={props} close={() => setActive(undefined)} />
   </Language.Provider>
 }
 
-type DialogProps = { composer: Composer; close(): void }
+type DialogProps = { kind: Kind; composer: Composer; close(): void }
 
-function ImportDialog({ composer, close }: DialogProps) {
+function ImportDialog({ kind, composer, close }: DialogProps) {
   const t = useT()
   const workspaceId = useWorkspace(composer, composer.originId)
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   const status = access.value
-  if (access.error || (status && !status.login)) return <Dialog title={t('importIssue')} close={close} small>
+  if (access.error || (status && !status.login)) return <Dialog title={t(kind === 'pr' ? 'importPr' : 'importIssue')} close={close} small>
     {access.error ? <Notice error={access.error} retry={refresh} /> :
       status ? <Connect host={status.host} retry={refresh} /> : <Loading />}
   </Dialog>
-  return <Picker key={JSON.stringify([workspaceId, revision])} status={status} composer={composer} close={close} refresh={refresh} />
+  return <Picker kind={kind} key={JSON.stringify([workspaceId, revision])} status={status} composer={composer} close={close} refresh={refresh} />
 }
 
-function Picker({ status, composer, close, refresh }: DialogProps & { status?: Status; refresh(): void }) {
+function Picker({ kind, status, composer, close, refresh }: DialogProps & { status?: Status; refresh(): void }) {
   const t = useT()
   const [selection, setRepo] = React.useState<string>()
   const repo = selection ?? status?.workspace.repo ?? ''
@@ -98,10 +99,10 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status?: S
   const [refused, refuse] = React.useState(false)
   const search = useSearchTerm(text, state)
   const { term, waiting } = search
-  const { target, error } = status ? issueLookup(status.host, repo, term) : {}
+  const { target, error } = status ? issueLookup(status.host, repo, term, kind) : {}
   const browsing = !!status && !choosing && !waiting && !target && !error && !!repo
   const page = usePages<'list'>(status?.login ?? '', browsing ? {
-    op: 'list', repo, kind: 'issue', filter: 'all', sort: 'updated', state, query: term,
+    op: 'list', repo, kind, filter: 'all', sort: 'updated', state, query: term,
   } : null)
   const focus = picked ?? target
   const detail = useRead<'detail'>(status?.login ?? undefined, focus && !waiting && !choosing ? { op: 'detail', ...focus } : null)
@@ -111,7 +112,7 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status?: S
   const input = React.useRef<HTMLInputElement>(null)
   const buttons = React.useRef<(HTMLButtonElement | null)[]>([])
   const rows: Entry[] = target ? detail.value ? [detail.value] : [] : page.items
-  const rowTarget = (item: Entry): Target => target ?? { repo, kind: 'issue', number: item.number }
+  const rowTarget = (item: Entry): Target => target ?? { repo, kind, number: item.number }
 
   function move(index: number, delta: 1 | -1) {
     for (let i = index + delta; i >= 0 && i < rows.length; i += delta) {
@@ -143,7 +144,7 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status?: S
   if (choosing && status) return <RepositoryPicker status={status} current={repo} refresh={refresh}
     close={() => choose(false)} select={name => { setRepo(name); setText(''); choose(false) }} />
   const failed = detail.error ?? (!page.items.length && page.error)
-  return <Dialog title={t('importIssue')} close={close}>
+  return <Dialog title={t(kind === 'pr' ? 'importPr' : 'importIssue')} close={close}>
     <div className="bgh-inline">
       <Button size="sm" className="bgh-repo" disabled={!status} aria-label={t('switchRepo') + ' · ' + (target?.repo ?? repo)}
         onClick={() => { reset(); choose(true) }}>
@@ -152,7 +153,7 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status?: S
       {!target && repo && <Dropdown label={t('status')} value={state} select={next => { reset(); filter(next) }}
         items={(['open', 'closed', 'all'] as const).map(id => ({ id, label: t(id) }))} />}
     </div>
-    <Search focus inputRef={input} onDown={() => move(-1, 1)} label={t('searchImport')} value={text} change={value => { reset(); setText(value) }}
+    <Search focus inputRef={input} onDown={() => move(-1, 1)} label={t(kind === 'pr' ? 'searchPr' : 'searchImport')} value={text} change={value => { reset(); setText(value) }}
       submit={search.submit} cancel={search.cancel} />
     <div className="bgh-import-results">
       {refused && <Notice error="quoteRefused" />}
@@ -183,7 +184,7 @@ function Picker({ status, composer, close, refresh }: DialogProps & { status?: S
             })}
           </ul>}
           {!rows.length && !page.loading && <div role="status" className="bgh-message">
-            {t(term || state === 'closed' ? 'noResults' : state === 'open' ? 'noOpenIssue' : 'noIssue')}
+            {t(term || state === 'closed' ? 'noResults' : kind === 'pr' ? (state === 'open' ? 'noOpenPull' : 'noPull') : state === 'open' ? 'noOpenIssue' : 'noIssue')}
           </div>}
           {!target && <More page={page} refresh={refresh} />}
         </>}

@@ -50,16 +50,16 @@ function quote(raw: string, max: number, truncated = false): string {
 }
 
 /** The picker never sends a pasted URL or credentials as search keywords. */
-export function issueLookup(host: string, repo: string, term: string): { target?: Target; error?: 'badIssue' | 'differentHost' } {
+export function issueLookup(host: string, repo: string, term: string, kind: Target['kind'] = 'issue'): { target?: Target; error?: 'badIssue' | 'badPr' | 'differentHost' } {
   if (/^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})|:\/\/|gh[pousr]_|github_pat_/iu.test(term)) {
     const link = destination(term.replace(/\/$/u, ''))
-    if (!link || link.target.kind !== 'issue') return { error: 'badIssue' }
+    if (!link || link.target.kind !== kind) return { error: kind === 'issue' ? 'badIssue' : 'badPr' }
     return link.host === host.toLowerCase() ? { target: link.target } : { error: 'differentHost' }
   }
   if (/^#|^\d+$/u.test(term)) {
     const number = Number(term.replace(/^#/u, ''))
-    if (!/^#?[1-9]\d{0,9}$/u.test(term) || number > 2147483647) return { error: 'badIssue' }
-    if (repo) return { target: { repo, number, kind: 'issue' } }
+    if (!/^#?[1-9]\d{0,9}$/u.test(term) || number > 2147483647) return { error: kind === 'issue' ? 'badIssue' : 'badPr' }
+    if (repo) return { target: { repo, number, kind } }
   }
   return {}
 }
@@ -69,8 +69,13 @@ export function issueQuote(t: Translate, host: string, target: Target, item: Det
   const url = objectUrl(host, target)
   const title = limit(visible(item.title).replace(/\s+/gu, ' '), 240)
   const excerpt = quote(item.body, 3000, item.truncated).replace(/^> ?/gmu, '')
-  const body = [title, excerpt].filter(Boolean).join('\n\n')
-  const label = 'GitHub #' + target.number
+  const pr = item.pull
+  const context = pr && [
+    t(item.state), item.draft && t('draft'), visible(pr.head + ' → ' + pr.base),
+    pr.sha, '+' + pr.additions + ' −' + pr.deletions, t('files') + ' ' + pr.files,
+  ].filter(Boolean).join(' · ')
+  const body = [title, context, excerpt].filter(Boolean).join('\n\n')
+  const label = (pr ? 'GitHub PR #' : 'GitHub #') + target.number
   return {
     text: [url, t('safety'), body].join('\n'),
     summary: { label, title: target.repo + ' #' + target.number, detail: url, body },

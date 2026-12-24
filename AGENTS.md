@@ -1,6 +1,6 @@
 # DSH Better GitHub
 
-- 目标宿主为 DeepSeek Harness 0.3.0-rc.4。以已安装包公开的源码与实际运行行为为准。原项目为 contraliz/dsh-gh，保留 MIT、contraliz 版权声明及原作者 Ethan Qin 署名。
+- 目标宿主为 DeepSeek Harness 0.3.0-rc.5，尽量兼容 rc.4。以已安装包公开的源码与实际运行行为为准。原项目为 contraliz/dsh-gh，保留 MIT、contraliz 版权声明及原作者 Ethan Qin 署名。
 - 插件、主页面、字典、样式使用独立命名。使用 `sidebar.panellist`、`main` 和宿主 React、UI 原语、主题 token，禁止修改宿主、读兄弟节点定位或长期占用输入栏。
 - 通过独立 `DSH_HOME`、隔离 gh 和测试浏览器验收。测试不得使用真实凭据、向 GitHub 写入、推送分支或修改正式 Profile。不要将测试 Home、真实仓库数据或入口 URL 放入文档、日志和截图。
 - 仅用结构化参数调用 gh。凭据归 gh 所有，外部文本视为不可信。Agent 写入必须通过 DSH 原生审批。页面写入必须先呈现目标、账号、动作与内容。只读与动作白名单同时约束两个入口。

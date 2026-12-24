@@ -11,7 +11,11 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { test } from 'node:test'
 
-const tested = { version: '0.3.0-rc.4', commit: '63fc956a03bd0f5959dc06614651ee8016a6b53e' }
+const builds = new Map([
+  ['0.3.0-rc.4', '63fc956a03bd0f5959dc06614651ee8016a6b53e'],
+  ['0.3.0-rc.5', '2166715e06e8545311716ac63f070f8ee8edcb19'],
+])
+let version
 
 function archivePath() {
   if (process.env.DSH_APP_ASAR) {
@@ -50,8 +54,9 @@ function installedModules() {
     }
     const meta = JSON.parse(source('package.json'))
     assert.equal(meta.name, '@deepseek-ai/dsh-desktop')
-    assert.equal(meta.version, tested.version, 'Review the DSH tool contract before updating this optional test.')
-    assert.equal(meta.dshBuildCommit, tested.commit, 'The installed desktop build differs from the verified revision.')
+    version = meta.version
+    assert.ok(builds.has(version), 'Review the DSH tool contract before updating this optional test.')
+    assert.equal(meta.dshBuildCommit, builds.get(version), 'The installed desktop build differs from the verified revision.')
     const lib = (pkg, file = 'index.js') => source('dsh/node_modules/@deepseek-ai/dsh-' + pkg + '/lib/' + file)
     const pipeline = lib('tools', 'pipeline.js')
     const shared = /from "\.\/(shared-[\w-]+\.js)"/u.exec(pipeline)?.[1]
@@ -161,5 +166,5 @@ test('installed DSH registry and execution pipeline enforce native one-shot appr
   assert.equal(prompts, 4)
   assert.deepEqual(host.reads().map(call => call.args[1]), [repositoryPath, repositoryPath + '/issues'])
   assert.ok(host.calls.every(call => !Object.keys(call.options.env).some(key => /^(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$/iu.test(key))))
-  t.diagnostic('DSH ' + tested.version + ' · 20 schemas · 4 non-grants · 1 simulated write')
+  t.diagnostic('DSH ' + version + ' · 20 schemas · 4 non-grants · 1 simulated write')
 })

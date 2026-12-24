@@ -56,7 +56,7 @@ export function loadClient(env = {}, enableMessages = false) {
   const ctx = {
     effect(create) { effects.push(create()) },
     inject(_services, fn) { if (enableMessages) fn(ctx) },
-    commandUi: { register: register('command') },
+    commandUi: { register: value => register(value.name === 'github-issue' ? 'command' : value.name)(value) },
     uiConversation: { userText: { register: register('text') } },
     contextMenus: { register: register('menu') },
     slots: {

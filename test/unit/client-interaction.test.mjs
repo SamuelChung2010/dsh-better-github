@@ -588,6 +588,19 @@ test('the command targets the invoking composer, stays absent when idle and rele
   assert.equal(command.available({ sessionId: 'a' }), false)
 })
 
+test('PR import uses the same session and includes revision metadata without patches', async t => {
+  const sha = 'c'.repeat(40)
+  const { host, get, click, quotes, calls } = await setupImport(t, {
+    detail: { ...issue, pull: { sha, base: 'main', head: 'topic', additions: 4, deletions: 2, files: 3 } },
+  })
+  await act(async () => host.references.get('github-pr').ui.run({ sessionId: 'a' }))
+  await click(get('.bgh-row'))
+  assert.equal(calls[1].kind, 'pr')
+  assert.equal(calls[2].kind, 'pr')
+  assert.match(quotes[0].text, /pull\/\d+[\s\S]*topic → main · c{40} · \+4 −2 · 变更 3/u)
+  assert.equal(calls.length, 3)
+})
+
 test('changing session aborts a pending import and never inserts into another draft', async t => {
   let complete
   const { composer, run, render, get, click, signals, quotes } = await setupImport(t, {

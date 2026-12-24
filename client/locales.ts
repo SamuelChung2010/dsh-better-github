@@ -1,6 +1,10 @@
 /** DSH supplies t and re-renders active slots on a locale change. */
 const strings = {
   panel: ['GitHub', 'GitHub'],
+  importPr: ['导入 GitHub PR', 'Import GitHub pull request'],
+  prHint: ['在草稿中引用 PR', 'Quote a pull request in the draft'],
+  searchPr: ['搜索 PR、输入 #编号或粘贴链接', 'Search pull requests, enter #number or paste a PR URL'],
+  badPr: ['请输入有效的 PR 编号或完整链接。', 'Enter a PR number or a full pull request URL.'],
   importIssue: ['导入 GitHub Issue', 'Import GitHub issue'],
   importHint: ['在草稿中引用 Issue', 'Quote an issue in the draft'],
   searchImport: ['搜索 Issue、输入 #编号或粘贴链接', 'Search issues, enter #number or paste an issue URL'],
