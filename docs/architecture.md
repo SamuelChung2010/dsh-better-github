@@ -62,6 +62,12 @@ gh 负责凭据。插件解析 `gh auth status --hostname … --json hosts` 的�
 
 DSH 0.4 把工作区目录移入其默认环境：宿主 `Workspace.path` 被移除，改为 `defaultEnvironmentId` 与 `environments.mainDirectory(id)`。[工作区解析](../src/workspace.ts)先判断注册表是否提供环境接口：有则只读取默认环境主目录，无则回退旧 `Workspace.path`。新接口存在时，缺失工作区、缺失环境或 `mainDirectory()` 异常一律返回无目录，不回退到可能过期的 `path`。带 `workspaceId` 的请求解析失败时不会改用 `workspaceDir`，避免把另一个目录的仓库显示给当前工作区；`workspaceDir` 仅用于没有工作区 ID 的宿主或调用方。协议和多目录限制保持不变：客户端只提交 ID，多目录工作区使用默认环境主目录，不引入会话目录跟随。
 
+## 无远程工作区的仓库列表
+
+主面板识别不到 GitHub 远程时，直接复用[仓库列表](../client/connection.tsx)的 `RepositoryList`，不再要求先打开选择弹窗。该列表沿用既有只读 `repos` 操作：无搜索时读取当前账号有权限访问的仓库（含组织仓库），按最近推送排序，每页 25 个，用户点击「加载更多」后按页追加；搜索使用 350 ms 延迟、Enter 立即查询，输入 `owner/repo` 时直接核对该仓库。空状态搜索不自动选中结果，也不自动选择列表首项。点击仓库后沿用弹窗的导航选择，将仓库加入当前窗口的最近访问，进入对应 Issue/PR 列表。
+
+刷新会重新核对仓库列表。无可用仓库与搜索无结果使用不同提示。该路径不增加主机接口、后台轮询或私有仓库名的持久化；弹窗选择器中的收藏和最近访问仍按原方式工作。
+
 ## 配置
 
 按 [README](../README.md) 在宿主 Profile 中配置。下例仅允许 Issue 操作和 PR 普通评论，各次写入仍需确认。只读访问仍受当前 GitHub 登录自身权限约束。

@@ -1,3 +1,39 @@
+# 未发布：无远程工作区仓库列表
+
+2026-12-27 在 Windows 11 的已安装 DeepSeek Harness Desktop `0.4.0-rc.1`（构建 `ffc697bec91f2534da31a64de8202ae0f2deae60`）上验收。使用独立临时 Profile、测试浏览器、模拟仓库和模拟 GitHub CLI，未使用真实凭据、未向 GitHub 写入、未修改正式 Profile。本轮为本地开发验收，未修改版本号、未生成发布包、未推送或发布。
+
+![无远程工作区直接列出有权限访问的仓库](screenshots/empty-workspace.png)
+
+![搜索仓库并选择](screenshots/empty-workspace-search.png)
+
+## 本轮结果
+
+| 检查 | 结果与覆盖 |
+| --- | --- |
+| 构建 | `npm run build`、`npm run typecheck` 通过，生成 `lib/client.js`（166,565 字节），`dist/` 无变化 |
+| `npm test` | 226 项通过。新增 2 项客户端交互：空状态直接列出仓库并进入选中仓库；搜索、加载更多及刷新 |
+| `npm run test:e2e` | 11 项通过 |
+| `npm run test:compat` | 本机安装的 0.4.0-rc.1 ASAR 1 项通过 |
+| `npm run test:gh` | 1 项通过 |
+| `npm run test:desktop` | 本机 0.4.0-rc.1 真实 Desktop Host（`BGH_DESKTOP_UI=1`）通过：工作区识别、匿名拒绝、模拟写入、原生引用、主面板与卸载 |
+| Web 实机 | 14 个场景均已通过：同轮 `history`、`actions`、`releases`、`browse`、`writes`、`appearance`、`states`、`emptyWorkspace`、`recovery`、`importIssue`、`session`、`approvals`、`performance` 通过；`lifecycle` 在同轮重装后的页面导航遇到一次 30 秒超时，单独复跑通过。模拟写入与 0.4.1 相同：`writes` 11 次、`recovery` 1 次、`approvals` 1 次，其余场景 0 次 |
+
+## 行为与回归
+
+- **空状态**：把测试工作区的 `origin` 临时改为非 GitHub 主机并点「刷新」。实际 DSH 主面板不打开弹窗，直接显示 3 个仓库、搜索框与说明；输入 `harbor` 后只剩 `octo-lab/harbor`，点击后进入该仓库 Issue 列表并显示 `#128`，标题栏仓库按钮更新为所选仓库。没有模拟写入。
+- **共享组件**：空状态与「选择仓库」弹窗共用 `RepositoryList`。仓库名搜索、`owner/repo` 直接核对、每页 25 个的「加载更多」、延迟与 Enter 立即查询、无可用仓库与无搜索结果的区分均沿用现有 `repos` 只读路由；未增加主机接口、权限或后台轮询。
+- **弹窗回归**：`browse` 的仓库切换、收藏和最近访问通过；`importIssue` 的 Issue 与 PR 仓库选择器通过。弹窗按 Enter 自动选择首个结果的既有行为未变。
+- **刷新**：空状态刷新会重新读取仓库列表，与主面板刷新时重新核对账号和工作区一致。
+- **性能**：同轮完整 Web 套件观察到暂扣 status 时首行 124 ms；12 轮切换前后 JS 堆 28.70→29.50 MiB，节点 2184→2184，监听器 260→260。
+
+## 边界
+
+- 本轮未用真实 GitHub 账户、私有仓库、组织仓库、真实远端 CI 或真实模型验证；列表数据来自隔离的 Fake gh。
+- 未验证 macOS、Linux、多屏或长期运行；未启动单实例 Electron 外壳。
+- 本轮保留 `package.json` 的 0.4.1 版本与既有发布归档，不更新用户安装说明。后续发布前需决定版本、重新打包并以最终 tgz 复验。
+
+---
+
 # 0.4.1 发布包验收
 
 2026-12-27 在 Windows 11 上完成复验。主目标为已安装的 DeepSeek Harness Desktop `0.4.0-rc.1`，构建 `ffc697bec91f2534da31a64de8202ae0f2deae60`。同时用独立官方 npm CLI 复测 `0.3.0-rc.5`（构建 `2166715e06e8545311716ac63f070f8ee8edcb19`）与 `0.3.0-rc.4`（构建 `63fc956a03bd0f5959dc06614651ee8016a6b53e`）。Web 与 Desktop Host 使用同一份最终 [tgz](../artifacts/dsh-better-github-0.4.1.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.1.tgz.sha256)。归档共 77 个文件、150,500 字节；解包后逐文件与工作区打包输入比对，0 差异。UI 未改动。
