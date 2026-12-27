@@ -109,7 +109,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
       headless: true,
     })
     const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, locale: 'zh-CN', colorScheme: 'light', ...settings })
-    page.setDefaultTimeout(process.env.BGH_DSH_CLI ? 30000 : 12000)
+    page.setDefaultTimeout(process.env.BGH_DSH_CLI ? 60000 : 30000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => {
@@ -130,7 +130,7 @@ export async function createHost({ patches = [], prefix = 'visual-' } = {}) {
     await next.waitFor({ timeout: 3400 }).catch(() => {})
     if (await next.isVisible()) await next.click()
     else await page.addLocatorHandler(next, async () => { await next.click() }, { times: 1 })
-    await page.getByRole('treeitem').first().waitFor()
+    await page.getByRole('treeitem').first().waitFor({ timeout: process.env.BGH_DSH_CLI ? 120000 : 30000 })
     const welcome = page.getByRole('dialog').getByRole('button', { name: /^(关闭|Close)$/u }).first()
     await welcome.waitFor({ timeout: 2000 }).catch(() => {})
     if (await welcome.isVisible()) await welcome.click()

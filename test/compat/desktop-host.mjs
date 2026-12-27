@@ -34,7 +34,6 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
   await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([
     { id: 'workspace-controller', config: { documentsDirectory: docs } },
     { id: 'remote-config', disabled: true },
-    { id: 'dsh-better-github', config: { workspaceDir: h.cwd } },
   ]))
   await plugin('add', source)
   const manifest = async () => JSON.parse(await readFile(join(profile, 'package.json'), 'utf8'))
@@ -56,6 +55,24 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
     })
   })
   assert.match(address, /^http:\/\/127\.0\.0\.1:\d+\/$/u)
+  // The Client initializes the first-use Workspace through this Remote call.
+  // Exercise the same Host path without needing a browser for the host test.
+  async function rpc(endpoint, payload) {
+    const rpcId = randomBytes(16).toString('hex')
+    const res = await fetch(new URL('api/' + endpoint, address), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { 'content-type': 'application/json', cookie: 'dsh-desktop-session=' + credential },
+      body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload }),
+    })
+    assert.equal(res.status, 200)
+    const json = await res.json()
+    assert.equal(json.rpcId, rpcId)
+    return json.result
+  }
+  const initialized = await rpc('workspace/initializeDefault', { args: {} })
+  assert.equal(initialized.ok, true, 'Desktop workspace initialization failed: ' + JSON.stringify(initialized).slice(0, 240))
+  const workspaceId = initialized.value.workspace.workspaceId
+  assert.equal(typeof workspaceId, 'string')
   // Use the same owner-only, same-origin transport the shell forwards to this private instance.
   const request = async (data, authorized = true) => {
     const res = await fetch(new URL('api/dsh-better-github', address), {
@@ -70,9 +87,12 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
     return json.value
   }
   assert.ok([401, 403, 404].includes(await request({ op: 'status' }, false)))
-  const status = await request({ op: 'status' })
+  const withoutWorkspace = await request({ op: 'status' })
+  assert.deepEqual(withoutWorkspace.workspace, { repo: null, branch: null, remote: null })
+  const status = await request({ op: 'status', workspaceId })
   assert.equal(status.login, 'lin')
   assert.equal(status.workspace.repo, 'octo-lab/harbor')
+  assert.equal(status.workspace.branch, 'feat/session-search')
   const mark = { op: 'baseline', repo: status.workspace.repo, number: 132 }
   assert.deepEqual(await request(mark), { local: false, sha: null })
   await request({ ...mark, sha: 'a'.repeat(40) })
@@ -96,6 +116,7 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
     await command.click()
     await page.getByText('在草稿中引用 Issue', { exact: true }).waitFor()
     await page.getByText('导入 GitHub Issue', { exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: /切换仓库 · octo-lab\/harbor/u }).waitFor()
     await page.getByRole('dialog').locator('.bgh-row').filter({ hasText: '#128 ·' }).click()
     const quote = page.locator('[data-composer-quote] [data-quote-preview]')
     await quote.waitFor()
@@ -106,6 +127,7 @@ initProfile(${JSON.stringify(profile)}, ${JSON.stringify(lifecycle)})\n`)
     console.log('Desktop Host added and removed an issue quote in the native composer.')
     await nav.click()
     const panel = page.locator('[data-bgh]')
+    await panel.getByRole('button', { name: /切换仓库 · octo-lab\/harbor/u }).waitFor()
     await panel.locator('.bgh-row').filter({ hasText: '#128 ·' }).click()
     await panel.getByText('已复测中文输入法，选词后焦点仍在搜索框中。', { exact: true }).waitFor()
     assert.equal(await nav.count(), 1)

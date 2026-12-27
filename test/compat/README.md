@@ -14,7 +14,7 @@ $env:DSH_APP_ASAR = 'C:\Program Files\DeepSeek Harness\resources\app.asar'
 node --test test/compat/installed-tools.mjs
 ```
 
-当前版本为 DeepSeek Harness Desktop `0.3.0-rc.5`，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。脚本同时保留 `0.3.0-rc.4`，构建提交 `63fc956a03bd0f5959dc06614651ee8016a6b53e`。遇到不同版本或构建时，先核对该版本的打包结构与工具接口，再更新独立脚本。脚本内的版本检查不限制产品加载。
+当前版本为 DeepSeek Harness Desktop `0.4.0-rc.1`，构建 `ffc697bec91f2534da31a64de8202ae0f2deae60`。脚本同时保留 `0.3.0-rc.5`（构建 `2166715e06e8545311716ac63f070f8ee8edcb19`）和 `0.3.0-rc.4`（构建 `63fc956a03bd0f5959dc06614651ee8016a6b53e`）。遇到不同版本或构建时，先核对该版本的打包结构与工具接口，再更新独立脚本。脚本内的版本检查不限制产品加载。
 
 脚本以只读方式打开 ASAR，在独立测试进程中加载官方工具注册表、参数校验器、调度器、作用域和 JSON 工具。它不会启动桌面应用或读写用户 Profile。测试进程会清除 GitHub 和模型相关环境变量，使用 Fake gh 拦截调用并拒绝额外子进程。
 
@@ -38,7 +38,7 @@ node --test test/compat/installed-tools.mjs
 
 ```powershell
 npm run pack:local
-$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.0.tgz'
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.1.tgz'
 $env:BGH_DESKTOP_UI = '1'
 npm run test:desktop
 ```

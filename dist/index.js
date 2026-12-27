@@ -7,6 +7,7 @@ import { createTools, MIXED_TOOLS, WRITE_TOOLS } from './tools/index.js';
 import { registerApprovalGate } from './approval.js';
 import { panelRoute, PANEL_ROUTE } from './routes.js';
 import { registerPrompt } from './prompt.js';
+import { workspaceDirectory } from './workspace.js';
 export const name = 'dsh-better-github';
 export const inject = ['tools'];
 export function apply(ctx, config) {
@@ -36,7 +37,7 @@ export function apply(ctx, config) {
     ctx.inject(['connection'], (web) => {
         const route = panelRoute({
             config: resolved, store, marks, changes: () => changes, onWrite: runtime.onWrite,
-            workspacePath: id => web.get('workspaceRegistry')?.get(id)?.path,
+            workspacePath: id => workspaceDirectory(web.get('workspaceRegistry'), id),
         });
         web.effect(() => () => route.dispose(), name + ': panel requests');
         web.connection.fetch.register({

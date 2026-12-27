@@ -6,36 +6,38 @@ Use the **GitHub** entry in the DeepSeek Harness sidebar to browse issues, pull 
 
 ## Install
 
-Tested with DeepSeek Harness **0.3.0-rc.5** on Windows. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
+Tested with DeepSeek Harness **0.4.0-rc.1** on Windows, with compatibility paths for 0.3.0-rc.5 and 0.3.0-rc.4. Install Git and [GitHub CLI](https://cli.github.com/) 2.81.0 or newer on the DSH host. If you already have a working gh login, the plugin reuses it. Otherwise run `gh auth login --hostname github.com --web` in a terminal.
 
-Start the desktop app once to initialize its profile, then fully exit DSH. Install GitHub Release 0.4.0.
-
-```sh
-dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz"
-```
-
-Once version 0.4.0 is available on [npm](https://www.npmjs.com/package/dsh-better-github), you can also install it by version.
+Start the desktop app once to initialize its profile, then fully exit DSH. Install GitHub Release 0.4.1.
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.4.0
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz"
 ```
 
-For Web, replace `desktop` with `web`. To download the [archive](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz) without installing it, use PowerShell on Windows.
+Once version 0.4.1 is available on [npm](https://www.npmjs.com/package/dsh-better-github), you can also install it by version.
+
+```sh
+dsh plugin --profile desktop add dsh-better-github@0.4.1
+```
+
+For Web, replace `desktop` with `web`. To download the [archive](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz) without installing it, use PowerShell on Windows.
 
 ```powershell
-curl.exe -fsSL -o dsh-better-github-0.4.0.tgz https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz
+curl.exe -fsSL -o dsh-better-github-0.4.1.tgz https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz
 ```
 
-Verify the [SHA-256 digest](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz.sha256) before installing the local file from the download directory.
+Verify the [SHA-256 digest](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz.sha256) before installing the local file from the download directory.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.0.tgz
-dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.0.tgz"
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.1.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.1.tgz"
 ```
 
-On macOS or Linux, replace `curl.exe` with `curl` and install with `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.0.tgz"`. These systems have not been tested on hardware.
+On macOS or Linux, replace `curl.exe` with `curl` and install with `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.1.tgz"`. These systems have not been tested on hardware.
 
 Restart DSH. Look under installed plugins and open **GitHub** in the sidebar or under **More**. There is no account button in the composer. If migrating from `dsh-gh`, disable the old plugin to avoid duplicate capabilities. The new plugin uses `bgh_*` names and does not read, copy or remove old plugin credentials.
+
+Workspace compatibility: on DSH 0.4 the plugin resolves the selected workspace's default-environment main directory, while older hosts use the legacy workspace path. Multi-folder workspaces currently use that main directory rather than following a session into a secondary folder. An unresolved workspace never borrows another configured directory's repository.
 
 ## Review and troubleshoot
 

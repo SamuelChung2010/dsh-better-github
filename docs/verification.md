@@ -1,3 +1,74 @@
+# 0.4.1 发布包验收
+
+2026-12-27 在 Windows 11 上完成复验。主目标为已安装的 DeepSeek Harness Desktop `0.4.0-rc.1`，构建 `ffc697bec91f2534da31a64de8202ae0f2deae60`。同时用独立官方 npm CLI 复测 `0.3.0-rc.5`（构建 `2166715e06e8545311716ac63f070f8ee8edcb19`）与 `0.3.0-rc.4`（构建 `63fc956a03bd0f5959dc06614651ee8016a6b53e`）。Web 与 Desktop Host 使用同一份最终 [tgz](../artifacts/dsh-better-github-0.4.1.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.1.tgz.sha256)。归档共 77 个文件、150,500 字节；解包后逐文件与工作区打包输入比对，0 差异。UI 未改动。
+
+```text
+4158495dc86e610b6f3196b8410875b407b9066272bf74e6bf54dca8efe500cb  dsh-better-github-0.4.1.tgz
+```
+
+## 修复内容
+
+DSH 0.4.0-rc.1 移除了宿主 `Workspace.path`。新增 [工作区解析](../src/workspace.ts) 并接入 [主文档](../src/index.ts) 与 [面板路由](../src/routes.ts)：
+
+- 宿主提供 `environments.mainDirectory` 时优先读取 `defaultEnvironmentId` 对应默认环境的主目录；旧宿主在完全没有环境接口时才回退 `Workspace.path`。
+- 工作区缺失、环境缺失、注册表不可用、`get()` 或 `mainDirectory()` 抛错、返回空目录时返回无目录，不抛给面板，也不使用可能过期的旧路径。
+- 请求带 `workspaceId` 而解析失败时不再借用管理员配置的 `workspaceDir`，避免显示另一个目录的仓库；没有 `workspaceId` 的调用仍保留该后备。
+- 多目录工作区暂用默认环境主目录，继续只传 `workspaceId`，不引入 `sessionId` 跟随，也不改变 Agent 的工作目录解析。
+
+## 本轮结果
+
+宿主使用独立临时 `DSH_HOME`、Profile、测试浏览器、模拟仓库和模拟 GitHub CLI。未使用真实凭据、未向 GitHub 写入、未修改正式 Profile。0.4.0-rc.1 的完整 Web 验收使用最终归档；旧版工具兼容检查使用独立官方 npm 模块，Web 复测使用独立官方 CLI 与 Node 24.22.3。
+
+| 检查 | 结果与覆盖 |
+| --- | --- |
+| 构建 | `npm run build`、`npm run typecheck`、`npm run pack:local` 通过，生成 0.4.1 归档与 SHA-256 |
+| `npm test` | 224 项通过。新增 4 项工作区解析纯函数测试和 6 项宿主路由回归：新环境 API、旧路径回退、多工作区切换、多目录主目录、缺失/异常解析、无 `workspaceDir` 自动识别 |
+| `npm run test:e2e` | 11 项通过，覆盖独立进程的审批、拒绝、白名单、只读、Actions 与 Git 比较 |
+| `npm run test:compat` | 本机 0.4.0-rc.1 安装 ASAR 1 项通过；独立官方 rc.5、rc.4 模块各 1 项通过。各校验 20 个工具、4 种未授权情况与批准后 1 次模拟写入 |
+| `npm run test:gh` | 1 项通过：本机 gh、空身份环境、回环 GET、标准输入 JSON、401/403/301/302 |
+| `npm run test:desktop` | 本机 0.4.0-rc.1 Desktop Host 通过：不使用 `workspaceDir`，通过真实 `workspace/initializeDefault` 取得 `workspaceId`，status 解析仓库 `octo-lab/harbor` 与分支 `feat/session-search`；匿名请求被拒；模拟预览与一次确认；Chromium 导入并移除原生引用、打开主面板查看已确认评论；移除 Profile 通过 |
+| `npm run test:visual` | 本机 0.4.0-rc.1 Web 全部 13 个场景通过（最终归档）。模拟写入：writes 11、recovery 1、approvals 1，其余 0。性能观察：暂扣 status 时侧栏到首行 98 ms；12 轮切换前后 JS 堆 29.84→30.72 MiB，节点 2390→2390，监听器 290→290 |
+| rc.5 复测 | 同一最终归档，经独立官方 CLI：`browse`、`actions`、`importIssue` 通过，均为 0 次模拟写入；官方 rc.5 模块工具兼容通过 |
+| rc.4 复测 | 同一最终归档，经独立官方 CLI：`actions`、`browse`、`importIssue` 通过，均为 0 次模拟写入；官方 rc.4 模块工具兼容通过 |
+
+## 实机交互
+
+| 场景 | 核验 |
+| --- | --- |
+| 工作区自动识别 | 0.4.0-rc.1 的 Web 与 Desktop Host 都未配置 `workspaceDir`。主面板与 Issue/PR 导入框通过真实 `workspaceId` 显示 `octo-lab/harbor`；本地旧 `origin` 经 GitHub 元数据核对现名后正确载入；分支识别为 `feat/session-search`，PR 编辑器来源分支一致 |
+| 面板与导入 | 主面板标题与原生自动化任务页标题几何一致（x 335.5、y 30、高 28、20 px/500/28 px）；Issue 与 PR 的原生引用、草稿保留、移除、重复拦截、同会话回跳与手动发送到本地模拟模型通过 |
+| 写入与审批 | 页面写入先预览再确认；确认前写入次数为 0。真实 DSH 原生审批卡拒绝时 0 次写入，允许一次时恰好 1 次；回包丢失保留草稿且不重复提交 |
+| 生命周期 | 0.4 双栏插件管理页中打开插件详情，图标在浅深主题下可见；插件级开关热停启、重启后两条导入命令各一次、卸载后入口与命令移除且路由 404、只读重装隐藏写按钮并拒绝预览 |
+| 只读与边界 | 只读策略和动作白名单同时拦截页面与 Agent 入口；未登录、网络错误、账号切换、空列表、大列表、窄窗口、深色主题、分页、讨论末页与 Actions 日志裁剪均在场景中通过 |
+
+## 兼容性与边界
+
+- 工作区协议保持 `workspaceId`。环境接口存在时不会在失败后回退旧 `path`；多目录工作区只使用默认环境的主目录，不跟随会话在副目录中的实际工作目录，后续如需跟随再单独评估 `sessionId` 机制。
+- 本轮 0.3.0-rc.5 与 rc.4 复测覆盖工具兼容及三个 Web 场景（`browse`、`importIssue`、`actions`）；未在本轮重跑这两个版本的完整 13 场景矩阵或 Desktop Host。上一版 0.4.0 的完整记录保留在下方。
+- 兼容测试中的官方模块与 CLI 来自独立临时 `node_modules`；正式安装目录只读参与 ASAR 兼容检查。测试脚本对 0.4 插件管理双栏入口与后台状态请求进行了隔离时序适配，不改变产品行为。
+- 没有启动单实例 Electron 外壳。未覆盖 macOS、Linux、真实 GitHub 账户、私有仓库、企业 SSO、真实远端 CI 日志、真实模型、物理多屏或长期运行。日志过滤不保证覆盖业务秘密，比较和线程摘录受[分页及输出预算](architecture.md)限制。
+
+## 复现 0.4.1
+
+在受信任的安装版 DSH、Chrome、Git、gh 和匹配的 Node 环境中运行。旧版独立 CLI 可通过 `BGH_DSH_BIN` 与 `BGH_DSH_CLI` 指定；具体隔离方式见[兼容说明](../test/compat/README.md)。
+
+```powershell
+npm ci
+npm run build
+npm run typecheck
+npm test
+npm run test:e2e
+npm run test:compat
+npm run test:gh
+npm run pack:local
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.1.tgz'
+$env:BGH_DESKTOP_UI = '1'
+npm run test:desktop
+npm run test:visual
+```
+
+---
+
 # 0.4.0 发布包验收
 
 2026-12-24 在 Windows 11 上使用本机 DeepSeek Harness 0.3.0-rc.5，构建 `2166715e06e8545311716ac63f070f8ee8edcb19`。Web 和 Desktop Host 使用同一份 [tgz](../artifacts/dsh-better-github-0.4.0.tgz) 与 [SHA-256](../artifacts/dsh-better-github-0.4.0.tgz.sha256)。74 个文件，149,399 字节。逐项比对归档与工作区输入，内容一致。发布前更新了安装说明，和开发验收包相比仅 README.md 不同。rc.4 使用开发验收包，rc.5 另用最终发布包复测。

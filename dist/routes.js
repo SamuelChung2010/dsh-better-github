@@ -114,7 +114,9 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
         const { workspaceId, refresh } = data;
         if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.length > 256))
             failure('validation');
-        const path = (workspaceId ? workspacePath(workspaceId) : undefined) || config.workspaceDir;
+        // A known workspace that cannot be resolved must not silently borrow an
+        // unrelated configured directory. workspaceDir covers callers without one.
+        const path = workspaceId ? workspacePath(workspaceId) : config.workspaceDir;
         const [account, checkout] = await Promise.all([
             store.status(signal, refresh === true ? true : 'live'),
             path ? readWorkspace(path, signal, config.host) : undefined,

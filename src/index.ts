@@ -7,17 +7,14 @@ import { createTools, MIXED_TOOLS, WRITE_TOOLS } from './tools/index.js'
 import { registerApprovalGate } from './approval.js'
 import { panelRoute, PANEL_ROUTE, type Connection } from './routes.js'
 import { registerPrompt } from './prompt.js'
+import { workspaceDirectory } from './workspace.js'
 
 export const name = 'dsh-better-github'
 export const inject = ['tools']
 
-interface Registry {
-  get(id: string): { path: string } | undefined
-}
-
 interface WebContext {
   connection: Connection
-  get(key: 'workspaceRegistry'): Registry | undefined
+  get(key: 'workspaceRegistry'): unknown
   effect(fn: () => () => void, label: string): unknown
 }
 
@@ -55,7 +52,7 @@ export function apply(ctx: HostContext, config?: PluginConfig): void {
   ctx.inject(['connection'], (web: WebContext) => {
     const route = panelRoute({
       config: resolved, store, marks, changes: () => changes, onWrite: runtime.onWrite,
-      workspacePath: id => web.get('workspaceRegistry')?.get(id)?.path,
+      workspacePath: id => workspaceDirectory(web.get('workspaceRegistry'), id),
     })
     web.effect(() => () => route.dispose(), name + ': panel requests')
     web.connection.fetch.register({

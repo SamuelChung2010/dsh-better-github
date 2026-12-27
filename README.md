@@ -4,36 +4,38 @@
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-## 安装 0.4.0
+## 安装 0.4.1
 
-桌面版先启动一次 DSH，然后完全退出。使用 [GitHub Release](https://github.com/SamuelChung2010/dsh-better-github/releases/tag/v0.4.0) 安装。
+桌面版先启动一次 DSH，然后完全退出。使用 [GitHub Release](https://github.com/SamuelChung2010/dsh-better-github/releases/tag/v0.4.1) 安装。
 
 ```sh
-dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz"
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz"
 ```
 
 Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里打开 **GitHub**。
 
-也可在 [npm](https://www.npmjs.com/package/dsh-better-github) 确认 0.4.0 可用后按版本安装。
+也可在 [npm](https://www.npmjs.com/package/dsh-better-github) 确认 0.4.1 可用后按版本安装。
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.4.0
+dsh plugin --profile desktop add dsh-better-github@0.4.1
 ```
 
 ![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
 
 ## 使用准备与本地安装
 
-0.4.0 主要面向 **DeepSeek Harness 0.3.0-rc.5**，保留 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
+0.4.1 主要面向 **DeepSeek Harness 0.4.0-rc.1**，同时保留 0.3.0-rc.5 与 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
 
-如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.0/dsh-better-github-0.4.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
+如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.0.tgz
-dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.0.tgz"
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.1.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.1.tgz"
 ```
 
-重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.0.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
+重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.1.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
+
+新版宿主按工作区默认环境的主目录识别仓库，旧版宿主回退到原工作区路径。多目录工作区暂按主目录识别，不跟随会话切换到副目录后的实际工作目录；工作区或环境无法解析时不会改用其他目录的仓库。
 
 ## 在会话里导入 Issue
 

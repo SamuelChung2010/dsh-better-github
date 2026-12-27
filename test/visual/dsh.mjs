@@ -63,11 +63,16 @@ async function verify(name, fn) {
   if (!include(name)) return
   console.log('running', name)
   const started = Date.now()
+  // A previous panel may still have a background status check in flight.
+  // Close its page before clearing the fixture calls for the next scenario.
+  if (page && !page.isClosed()) await page.close()
+  await new Promise(resolve => setTimeout(resolve, 500))
   await h.fake.reset()
   await fn()
   assert.deepEqual(errors, [])
   assert.equal(h.logs.filter(s => /slot entry .*crash|uncaught|failed to load plugin/iu.test(s)).length, 0)
   console.log('passed', name, Date.now() - started + 'ms', 'fake writes', await writes())
+  if (page && !page.isClosed()) await page.close()
 }
 async function confirm(expected, screenshot) {
   const before = await writes()
@@ -661,6 +666,7 @@ async function importIssue() {
   await dialog().waitFor({ state: 'hidden' })
   await menu()
   await text('导入 GitHub PR').first().click()
+  await button('切换仓库 · octo-lab/harbor').waitFor()
   await dialog().locator('.bgh-row').filter({ hasText: '#132 ·' }).click()
   await quote().waitFor()
   assert.ok((await editor().textContent()).includes(note))
@@ -904,7 +910,12 @@ async function lifecycle() {
   await checkIcon('light', 'plugins')
   await checkIcon('dark', 'plugins-dark')
   await page.emulateMedia({ colorScheme: 'light' })
-  const toggle = page.getByRole('switch', { name: /DSH Better GitHub/iu })
+  const toggle = page.getByRole('switch', { name: /^启用 DSH Better GitHub$/u })
+  // DSH 0.4 splits the plugin manager into navigation and a detail pane.
+  if (await toggle.count() === 0) {
+    await mine.click()
+    await toggle.waitFor()
+  }
   assert.equal(await toggle.getAttribute('aria-checked'), 'true')
   await toggle.click()
   await nav('GitHub').waitFor({ state: 'hidden' })

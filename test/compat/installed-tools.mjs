@@ -14,6 +14,7 @@ import { test } from 'node:test'
 const builds = new Map([
   ['0.3.0-rc.4', '63fc956a03bd0f5959dc06614651ee8016a6b53e'],
   ['0.3.0-rc.5', '2166715e06e8545311716ac63f070f8ee8edcb19'],
+  ['0.4.0-rc.1', 'ffc697bec91f2534da31a64de8202ae0f2deae60'],
 ])
 let version
 

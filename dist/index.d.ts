@@ -5,14 +5,9 @@ import { type Connection } from './routes.js';
 import { registerPrompt } from './prompt.js';
 export declare const name = "dsh-better-github";
 export declare const inject: string[];
-interface Registry {
-    get(id: string): {
-        path: string;
-    } | undefined;
-}
 interface WebContext {
     connection: Connection;
-    get(key: 'workspaceRegistry'): Registry | undefined;
+    get(key: 'workspaceRegistry'): unknown;
     effect(fn: () => () => void, label: string): unknown;
 }
 type HostContext = Parameters<typeof registerApprovalGate>[0] & Parameters<typeof registerPrompt>[0] & {
