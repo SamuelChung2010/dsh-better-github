@@ -64,9 +64,13 @@ DSH 0.4 把工作区目录移入其默认环境：宿主 `Workspace.path` 被移
 
 ## 仓库操作（未发布）
 
-[仓库操作](../src/repository-actions.ts)只在所有者页面开放。repo.clone、repo.fork、repo.star、repo.unstar 分别受只读和动作白名单约束。repoPreview 核对源仓库名称与数字 ID，明确账号、动作和目标。repoConfirm 只接收两分钟内有效的一次性票据，重新核对身份、权限、仓库和标星状态或 Fork 目标可用性。与 Issue/PR 票据分开存放，关闭或卸载时释放。
+[仓库操作](../src/repository-actions.ts)只在所有者页面开放。repo.create、repo.clone、repo.fork、repo.star、repo.unstar 分别受只读和动作白名单约束。repoPreview 对已有仓库核对名称与数字 ID，明确账号、动作和目标。repoConfirm 只接收两分钟内有效的一次性票据，重新核对身份、权限、仓库和标星状态或 Fork 目标可用性。与 Issue/PR 票据分开存放，关闭或卸载时释放。
 
 [克隆](../src/clone.ts)按宿主配置构造 HTTPS 地址，通过 gh 凭据助手认证，禁用重定向、模板、钩子及子模块递归。父目录必须为已有绝对路径，拒绝链接路径和危险名称，确认时独占新建子目录。失败或取消后可能保留部分文件，避免自动删除用户数据。
+
+新建仓库仅允许当前登录账号作为所有者，提交前和确认时均检查重名。票据绑定描述、可见性及 README 选项，经 [GitHub 创建接口](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) 写入，不自动上传本地文件。
+
+仓库列表每批最多 25 项，以 GraphQL 变量传入 owner 和 name，核对 viewer 与响应仓库名。读取 [viewerHasStarred、stargazerCount 等字段](https://docs.github.com/en/graphql/reference/repos)，缺失行不冒充未标星。Star 按钮直接显示操作、仓库上下文和数量，页面显示当前账号。点击即授权指定方向的单次动作，客户端核对预览与用户看到的状态，再凭票确认。状态变化时停止并重新读取。Agent 不新增写工具。
 
 ## 无远程工作区的仓库列表
 

@@ -129,6 +129,18 @@ function connection(rows, { limit, after }) {
 function graphql(state, request) {
   if (!request.query?.startsWith('query(') && !request.query?.startsWith('mutation(')) unsupported()
   const { q, owner, name, number, id } = request.variables
+  if (request.query.includes('viewerHasStarred')) {
+    const data = { viewer: { login: state.login } }
+    for (let i = 0; i < 25; i++) {
+      const key = request.variables['o' + i] + '/' + request.variables['n' + i]
+      const repo = state.repositories.find(r => r.full_name === key)
+      if (!repo) continue
+      const starred = state.stars?.[state.login]?.includes(repo.id) ?? false
+      data['r' + i] = { nameWithOwner: key, viewerHasStarred: starred, stargazerCount: 3 + Number(starred),
+        forkCount: 2, pushedAt: now, primaryLanguage: { name: 'TypeScript', color: '#3178c6' } }
+    }
+    return { data }
+  }
   if (request.query.includes('search(query:')) {
     const { data, result } = issueSearch(state, q)
     const search = connection(result.slice(0, 1000), request.variables)
@@ -419,6 +431,14 @@ function handle(state, body) {
   if (command !== 'api' || !target) unsupported()
   const [path, query] = target.split('?')
   if (path === 'graphql' && method === 'POST') return graphql(state, body)
+  if (path === 'user/repos' && method === 'POST') {
+    const full_name = state.login + '/' + body.name
+    if (state.projects[full_name]) fail(422, 'Name already taken')
+    const created = { id: state.nextId++, full_name, private: body.private, description: body.description, readme: body.auto_init }
+    state.repositories.push(created)
+    state.projects[full_name] = { items: [], comments: {}, reviews: {}, inline: {}, files: {}, checks: {}, labels: [], assignees: [] }
+    return metadata(created)
+  }
   if (/^user\/starred\/[^/]+\/[^/]+$/u.test(path)) {
     const { repo } = lookup(state, 'repos/' + path.slice('user/starred/'.length))
     const stars = state.stars ??= {}

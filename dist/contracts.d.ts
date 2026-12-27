@@ -338,13 +338,28 @@ export interface Written {
     /** GitHub can silently ignore fields without triage permission. */
     ignored: ('assignees' | 'labels')[];
 }
-export type RepoAction = 'clone' | 'fork' | 'star';
+export type RepoAction = 'clone' | 'fork' | 'star' | 'create';
+export interface Creation {
+    description: string;
+    private: boolean;
+    autoInit: boolean;
+}
+export interface RepoStats {
+    name: string;
+    stars: number;
+    starred: boolean;
+    forks: number;
+    language?: string;
+    color?: string;
+    pushed?: string;
+}
 export interface RepoResult {
     action: RepoAction | 'unstar';
     repo: string;
     target: string;
 }
 export interface RepoPreview extends Ticket, RepoResult {
+    creation?: Creation;
 }
 export interface PanelParams extends ReadParams {
     favorites: {
@@ -366,10 +381,14 @@ export interface PanelParams extends ReadParams {
     confirm: {
         ticket: string;
     };
+    repoStats: {
+        repos: string[];
+    };
     repoPreview: {
         repo: string;
         action: RepoAction;
         root?: string;
+        creation?: Creation;
     };
     repoConfirm: {
         ticket: string;
@@ -388,6 +407,7 @@ export interface PanelResults extends ReadResults {
     preview: Preview;
     confirm: Written;
     repoPreview: RepoPreview;
+    repoStats: RepoStats[];
     repoConfirm: RepoResult;
     dismiss: null;
 }

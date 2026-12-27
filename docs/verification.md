@@ -1,4 +1,10 @@
-# 未发布 · 仓库操作与搜索
+# 未发布 · 顶栏搜索、标星与新建仓库
+
+2026-12-27，Windows 11、DSH 0.4.0-rc.1，独立 Profile、Chromium 和 Fake gh。构建、类型检查、19 项 E2E 通过。与 Web 验收并行时模拟 CLI 并发评论用例失败一次，单独完整重跑 232 项单元测试全部通过，失败原因尚未确定。
+
+Web 的 browse、appearance、emptyWorkspace、repositoryActions 均通过。1360 × 860 下，[顶栏](screenshots/repository-header.png)与官方自动化任务页标题左上角均为 (335.5, 30)，字号 20 px、行高 28 px。验证英文深色、窄屏、[顶栏搜索](screenshots/repository-search.png)和 Esc 恢复。模拟[标星](screenshots/repository-stars.png)时 3 → 4，取消回到 3。[新建个人仓库](screenshots/repository-create.png)确认后打开仓库。共 4 次模拟写入，含 Fork。未使用真实凭据，未在 GitHub 写入。未验证组织创建、旧宿主及全量发布包回归。
+
+# 早期预览 · 仓库操作与搜索
 
 2026-12-27，Windows 11，已安装 DSH 0.4.0-rc.1。使用独立临时 Profile、测试浏览器和 Fake gh。构建、类型检查、231 项单元测试与 17 项 E2E 均通过。测试使用本地 Git 仓库完成实际检出，覆盖目录占用、链接、并发创建和失败保留文件。模拟 GitHub 覆盖权限、账号、票据重放、状态变化和个人 Fork 冲突。
 

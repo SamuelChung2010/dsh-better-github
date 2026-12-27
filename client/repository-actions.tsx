@@ -1,6 +1,6 @@
 import * as React from 'react'
-import { Button, IconEllipsisOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { RepoAction, RepoResult, Status } from '../src/contracts'
+import { Button, Checkbox, IconEllipsisOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { Creation, RepoAction, RepoResult, Status } from '../src/contracts'
 import { errorOf, request, useRead } from './data'
 import type { Key } from './locales'
 import { Copy, Dialog, Dropdown, Link, Notice, useT, type Choice } from './ui'
@@ -32,7 +32,6 @@ export function RepoMenu(props: MenuProps) {
   if (can('fork') && !repo.toLowerCase().startsWith(status.login.toLowerCase() + '/')) {
     items.push({ id: 'fork', label: t('fork') })
   }
-  if (can('star') || can('unstar')) items.push({ id: 'star', label: t('manageStar') })
   if (!items.length) return null
   return <>
     <Dropdown<RepoAction> className="bgh-icon" label={t('repoActions') + ' · ' + repo} items={items}
@@ -41,10 +40,47 @@ export function RepoMenu(props: MenuProps) {
   </>
 }
 
-const descriptions = { clone: 'cloneHelp', fork: 'forkHelp', star: 'starHelp', unstar: 'unstarHelp' } as const
-const successes = { clone: 'cloned', fork: 'forked', star: 'starred', unstar: 'unstarred' } as const
+export function NewRepository({ status, select }: Omit<MenuProps, 'repo'>) {
+  const services = React.useContext(RepositoryHost)
+  const t = useT()
+  const [open, show] = React.useState(false)
+  const [name, rename] = React.useState('')
+  const [description, describe] = React.useState('')
+  const [privateRepo, restrict] = React.useState(true)
+  const [autoInit, initialize] = React.useState(false)
+  const [review, preview] = React.useState(false)
+  if (!services || status.readOnly || !status.allowedActions.some(a => a === '*' || a === 'repo.create')) return null
+  const valid = /^[a-zA-Z0-9_.-]{1,100}$/u.test(name) && !['.', '..'].includes(name) && !/\.git$/iu.test(name)
+  const close = () => { show(false); preview(false) }
+  const repo = status.login + '/' + name
+  return <>
+    <Button variant="primary" size="sm" onClick={() => show(true)}>{t('create')}</Button>
+    {open && (review ? <ActionDialog action="create" repo={repo} status={status} services={services}
+      creation={{ private: privateRepo, description, autoInit }} close={() => preview(false)}
+      select={value => { close(); select(value) }} /> :
+      <Dialog small title={t('create')} close={close} footer={<>
+        <Button onClick={close}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={!valid} onClick={() => preview(true)}>{t('prepare')}</Button>
+      </>}>
+        <label className="bgh-field">{t('repoName')} · @{status.login}
+          <Input aria-label={t('repoName')} value={name} maxLength={100} onChange={e => rename(e.currentTarget.value)} />
+        </label>
+        {name && !valid && <p className="bgh-error">{t('invalidName')}</p>}
+        <label className="bgh-field">{t('repoDescription')}
+          <Input aria-label={t('repoDescription')} value={description} maxLength={350} onChange={e => describe(e.currentTarget.value)} />
+        </label>
+        <Checkbox checked={privateRepo} onChange={restrict} label={t('privateRepo')} />
+        {!privateRepo && <p className="bgh-error">{t('publicNotice')}</p>}
+        <Checkbox checked={autoInit} onChange={initialize} label={t('initReadme')} />
+      </Dialog>)}
+  </>
+}
 
-function ActionDialog({ repo, status, action, services, select, close }: MenuProps & {
+const descriptions = { create: 'createHelp', clone: 'cloneHelp', fork: 'forkHelp', star: 'starHelp', unstar: 'unstarHelp' } as const
+const successes = { create: 'createdRepo', clone: 'cloned', fork: 'forked', star: 'starred', unstar: 'unstarred' } as const
+
+function ActionDialog({ repo, status, action, services, select, close, creation }: MenuProps & {
+  creation?: Creation
   action: RepoAction; services: RepositoryServices; close(): void
 }) {
   const t = useT()
@@ -58,7 +94,7 @@ function ActionDialog({ repo, status, action, services, select, close }: MenuPro
   const [done, finish] = React.useState<RepoResult>()
   const preparing = !clone || !!root
   const { value: preview, error: problem, retry } = useRead<'repoPreview'>(login,
-    preparing ? { op: 'repoPreview', action, repo, root } : null)
+    preparing ? { op: 'repoPreview', action, repo, root, creation } : null)
   const ticket = preview?.ticket
   const used = React.useRef<string | undefined>(undefined)
   const active = React.useRef<AbortController | undefined>(undefined)
@@ -76,6 +112,7 @@ function ActionDialog({ repo, status, action, services, select, close }: MenuPro
       const result = await request(login, { op: 'repoConfirm', ticket: preview.ticket }, controller.signal)
       if (controller.signal.aborted) return
       if (result.repo !== repo || result.action !== preview.action || result.target !== preview.target) fail('unknown-result')
+      else if (result.action === 'create') select(result.repo)
       else finish(result)
     } catch (reason) {
       if (!controller.signal.aborted) fail(errorOf(reason))
@@ -128,6 +165,11 @@ function ActionDialog({ repo, status, action, services, select, close }: MenuPro
       {error && <Notice error={error} />}
       {preparing && !preview && !problem && <p role="status">{t('loading')}</p>}
       {preview && <>
+        {preview.creation && <div className="bgh-field">
+          <strong>{t(preview.creation.private ? 'private' : 'public')} · {t(preview.creation.autoInit ? 'initReadme' : 'emptyRepo')}</strong>
+          {!preview.creation.private && <p className="bgh-error">{t('publicNotice')}</p>}
+          <p><bdi>{preview.creation.description}</bdi></p>
+        </div>}
         {(clone || action === 'fork') && <div className="bgh-field">
           <span className="bgh-secondary">{t(clone ? 'cloneTarget' : 'forkTarget')}</span>
           {clone ? <div className="bgh-command"><code><bdi>{preview.target}</bdi></code>

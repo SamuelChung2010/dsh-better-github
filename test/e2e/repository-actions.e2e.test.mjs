@@ -8,6 +8,40 @@ const preview = (action, fields) => ({ op: 'repoPreview', repo, action, ...field
 const confirm = ({ ticket }) => ({ op: 'repoConfirm', ticket })
 const writes = async fake => (await fake.calls()).filter(c => c.writing).map(c => [c.method, c.target])
 
+test('metadata is batched, bounded and follows the signed-in viewer after starring', async t => {
+  const { fake, call } = await fixture(t)
+  const stats = repos => call({ op: 'repoStats', repos })
+  assert.equal((await stats(Array(26).fill(repo))).code, 'validation')
+  assert.equal((await stats(['../invalid'])).code, 'validation')
+  const result = (await stats([repo, 'missing/no', 'lin/field-notes'])).value
+  assert.equal(result.length, 2)
+  assert.equal(result[0].language, 'TypeScript')
+  assert.equal(result[0].starred, false)
+  assert.equal((await fake.calls()).filter(c => c.target === 'graphql').length, 1)
+  await call(confirm((await call(preview('star'))).value))
+  const after = (await stats([repo])).value[0]
+  assert.equal(after.starred, true)
+  assert.equal(after.stars, result[0].stars + 1)
+})
+
+test('personal creation binds name, privacy, description and README to one confirmation', async t => {
+  const { fake, call } = await fixture(t)
+  const creation = { description: 'Example', private: true, autoInit: true }
+  const data = preview('create', { repo: 'lin/project', creation })
+  for (const change of [{ repo: 'other/project' }, { creation: null }, { creation: { ...creation, extra: true } }]) {
+    assert.equal((await call({ ...data, ...change })).code, 'validation')
+  }
+  const plan = (await call(data)).value
+  assert.deepEqual(plan.creation, creation)
+  assert.deepEqual(await writes(fake), [])
+  assert.equal((await call(confirm(plan))).value.repo, data.repo)
+  assert.equal((await call(confirm(plan))).code, 'expired')
+  assert.equal((await call(data)).code, 'repo-exists')
+  assert.deepEqual(await writes(fake), [['POST', 'user/repos']])
+  const created = (await fake.read()).repositories.find(r => r.full_name === data.repo)
+  assert.ok(created.private && created.readme && created.description === creation.description)
+})
+
 test('repository discovery includes organizations by default and limits owner and public searches', async t => {
   const { fake, call } = await fixture(t)
   const names = async (scope, query = '') => {
@@ -79,6 +113,9 @@ test('clone previews do not create a checkout, and dismissed or switched account
 
 test('read-only mode blocks all repository actions including local clones', async t => {
   const { fake, call } = await fixture(t, { readOnly: true })
+  assert.equal((await call(preview('create', { repo: 'lin/another', creation: {
+    description: '', private: true, autoInit: false,
+  } }))).code, 'read-only')
   for (const action of ['star', 'fork', 'clone']) {
     const fields = action === 'clone' ? { root: dirname(fake.config) } : {}
     assert.equal((await call(preview(action, fields))).code, 'read-only')

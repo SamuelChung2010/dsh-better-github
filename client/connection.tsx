@@ -3,7 +3,8 @@ import { Button, IconCheckOutlineRegular, IconFolderCloseRegular, IconRefreshOut
 import type { Status } from '../src/contracts'
 import { useRead, request, useSearchTerm, usePages } from './data'
 import { Copy, Dialog, Dropdown, Link, More, Search, useT } from './ui'
-import { RepoMenu } from './repository-actions'
+import { NewRepository, RepoMenu, RepositoryHost } from './repository-actions'
+import { RepoBatch, RepoMeta, Star } from './stars'
 
 function Command({ value, label }: { value: string; label: string }) {
   const t = useT()
@@ -51,22 +52,27 @@ interface RepositoryListProps {
   refresh(): void
   pickOnSubmit?: boolean
   revision?: number
+  toolbar?: React.ReactNode
+  children?: React.ReactNode
 }
 
 /** Repository search and paginated discovery shared by the picker and the empty workspace. */
-export function RepositoryList({ status, recent, current, select, refresh, pickOnSubmit = false, revision = 0 }: RepositoryListProps) {
+export function RepositoryList({ status, recent, current, select: choose, refresh, pickOnSubmit = false, revision = 0, toolbar, children }: RepositoryListProps) {
   const t = useT()
   const [text, setText] = React.useState('')
   const [scope, setScope] = React.useState<'all' | 'mine' | 'public'>('all')
   const search = useSearchTerm(text, scope)
   const { term, waiting } = search
+  const idle = !!toolbar && !!current && !term && scope === 'all'
+  const reset = () => { setText(''); setScope('all') }
+  const select = (name: string) => { reset(); choose(name) }
   const needsQuery = scope === 'public' && !term
-  const page = usePages<'repos'>(status.login!, waiting || needsQuery ? null : {
+  const page = usePages<'repos'>(status.login!, idle || waiting || needsQuery ? null : {
     op: 'repos', query: term, scope: scope === 'all' ? undefined : scope,
   }, revision)
   const showShortcuts = !term && scope === 'all'
   const home = status.workspace.repo
-  const saved = useRead<'favorites'>(status.login!, recent ? { op: 'favorites' } : null)
+  const saved = useRead<'favorites'>(status.login!, recent && !idle ? { op: 'favorites' } : null)
   const [override, setPins] = React.useState<string[]>()
   const [saving, setSaving] = React.useState(false)
   const [failed, fail] = React.useState(false)
@@ -94,15 +100,26 @@ export function RepositoryList({ status, recent, current, select, refresh, pickO
     const first = (showShortcuts && (home || shortcuts[0])) || items[0]?.name
     if (first && !page.error) select(first)
   })
-  const row = (name: string, meta: string) => (
+  const manage = !!React.useContext(RepositoryHost)
+  const rows = [
+    ...(showShortcuts && home ? [{ name: home, meta: t('workspace') }] : []),
+    ...(showShortcuts ? shortcuts.map(name => ({ name, meta: t(pins.includes(name) ? 'pinned' : 'recentRepo') })) : []),
+    ...items.map(item => ({ name: item.name, meta: [t(item.private ? 'private' : 'public'), item.description].filter(Boolean).join(' · ') })),
+  ]
+  const row = ({ name, meta }: typeof rows[number]) => (
     <li key={name}><Button className="bgh-row" onClick={() => select(name)}>
       <IconFolderCloseRegular size={16} />
-      <span className="bgh-row-text"><strong>{name}</strong><span>{meta}</span></span>
+      <span className="bgh-row-text"><strong>{name}</strong><span>{meta}</span><RepoMeta name={name} /></span>
       {name === current && <IconCheckOutlineRegular size={16} />}
-    </Button><RepoMenu status={status} repo={name} select={select} /></li>
+    </Button>{manage && <Star status={status} repo={name} />}<RepoMenu status={status} repo={name} select={select} /></li>
   )
-  return <>
-    <div className="bgh-repo-search">
+  const field = <div className="bgh-repo-search" onKeyDownCapture={e => {
+    if (toolbar && e.key === 'Escape' && !e.nativeEvent.isComposing && e.target instanceof Element && e.target.tagName === 'INPUT') {
+      e.preventDefault()
+      e.stopPropagation()
+      reset()
+    }
+  }}>
       <Search focus={pickOnSubmit} value={text} change={setText} label={t('searchRepo')}
         submit={search.submit} cancel={search.cancel} />
       <Dropdown<typeof scope> label={t('repoScope')} value={scope} select={setScope} items={[
@@ -110,19 +127,37 @@ export function RepositoryList({ status, recent, current, select, refresh, pickO
         { id: 'public', label: t('publicRepos') },
       ]} />
     </div>
+  return <>
+    {toolbar ? <header className="bgh-heading bgh-global">
+      <h1>{t('panel')}</h1>{field}
+      <div className="bgh-actions"><NewRepository status={status} select={select} />{toolbar}</div>
+    </header> : <>
+      {manage && <div className="bgh-repo-tools"><span className="bgh-secondary">@{status.login} · {status.host}</span>
+        <NewRepository status={status} select={select} /></div>}
+      {field}
+    </>}
+    {children && <div className="bgh-catalog" hidden={!idle}>{children}</div>}
+    {!idle && <>
+    {toolbar && <div className="bgh-repo-tools">
+      <h2>{t(current || term ? 'repoResults' : 'noRepository')}</h2>
+      {current && <Button size="sm" onClick={reset}>{t('backRepo')}</Button>}
+    </div>}
+    {toolbar && !current && !term && <p className="bgh-secondary">{t('noRepoListHelp')}</p>}
     {saved.value && current && showShortcuts && <div className="bgh-actions">
       <Button size="sm" variant="outline" disabled={saving} onClick={toggle}>{t(pinned ? 'unpinRepo' : 'pinRepo')}</Button>
       <span className="bgh-secondary">{current}</span>
     </div>}
     {(failed || saved.error) && <span role="alert">{t(saved.error ?? 'storageError')}</span>}
     <ul className="bgh-repos">
-      {showShortcuts && home && row(home, t('workspace'))}
-      {showShortcuts && shortcuts.map(name => row(name, t(pins.includes(name) ? 'pinned' : 'recentRepo')))}
-      {items.map(item => row(item.name, [t(item.private ? 'private' : 'public'), item.description].filter(Boolean).join(' · ')))}
+      {manage ? Array.from({ length: Math.ceil(rows.length / 25) }, (_, i) => {
+        const group = rows.slice(i * 25, i * 25 + 25)
+        return <RepoBatch key={i} status={status} names={group.map(r => r.name)}>{group.map(row)}</RepoBatch>
+      }) : rows.map(row)}
     </ul>
     {!waiting && !page.loading && !page.error && !items.length && !((home || shortcuts.length) && showShortcuts)
       && <div className="bgh-message">{t(needsQuery ? 'enterRepo' : term ? 'noResults' : 'noRepos')}</div>}
     <More page={waiting ? { ...page, loading: true } : page} refresh={refresh} />
+    </>}
   </>
 }
 

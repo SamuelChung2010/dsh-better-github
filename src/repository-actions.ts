@@ -3,7 +3,7 @@ import { actionAllowed } from './approval.js'
 import type { AuthStore } from './auth.js'
 import { cloneDestination, cloneRepository } from './clone.js'
 import type { ResolvedConfig } from './config.js'
-import type { PanelParams, RepoPreview, RepoResult } from './contracts.js'
+import type { PanelParams, RepoPreview, RepoResult, RepoStats } from './contracts.js'
 import { ghApi, GhError, type GhOptions, isRepository, redact } from './gh.js'
 import { Tickets } from './tickets.js'
 import { readRepositoryTarget } from './tools/targets.js'
@@ -23,14 +23,52 @@ async function exists(path: string, options: GhOptions): Promise<boolean> {
   }
 }
 
-async function publish({ action, repo, target }: RepoResult, options: GhOptions) {
+/** Batch visible repositories. Only numeric aliases are generated, names are variables. */
+export async function repositoryStats(login: string, repos: string[], options: GhOptions): Promise<RepoStats[]> {
+  check(Array.isArray(repos) && repos.length > 0 && repos.length <= 25
+    && repos.every(r => isRepository(r) && redact(r) === r), 'validation')
+  const variables: Record<string, string> = {}
+  const fields = repos.map((repo, i) => {
+    const [owner, name] = repo.split('/')
+    variables['o' + i] = owner!
+    variables['n' + i] = name!
+    return `r${i}:repository(owner:$o${i},name:$n${i}){nameWithOwner viewerHasStarred stargazerCount forkCount pushedAt primaryLanguage{name color}}`
+  })
+  const query = 'query(' + Object.keys(variables).map(k => '$' + k + ':String!').join(',') +
+    '){viewer{login} ' + fields.join(' ') + '}'
+  type Row = { nameWithOwner: string; viewerHasStarred: boolean; stargazerCount: number; forkCount: number
+    pushedAt?: string; primaryLanguage?: { name: string; color: string } }
+  // A missing private shortcut can return a partial response. Keep other verified rows.
+  const { data } = await ghApi<{ data?: { viewer?: { login: string } } & Record<string, Row> }>(
+    'graphql', { ...options, method: 'POST', body: { query, variables } })
+  check(data?.viewer?.login === login, 'account-changed')
+  return repos.flatMap((name, i) => {
+    const r = data['r' + i]
+    if (!r || !isRepository(r.nameWithOwner) || r.nameWithOwner.toLowerCase() !== name.toLowerCase()
+      || typeof r.viewerHasStarred !== 'boolean' || ![r.stargazerCount, r.forkCount].every(n => Number.isSafeInteger(n) && n >= 0)) return []
+    const lang = r.primaryLanguage
+    return [{ name, stars: r.stargazerCount, starred: r.viewerHasStarred, forks: r.forkCount,
+      language: typeof lang?.name === 'string' ? lang.name.slice(0, 64) : undefined,
+      color: typeof lang?.color === 'string' && /^#[a-f0-9]{6}$/iu.test(lang.color) ? lang.color : undefined,
+      pushed: typeof r.pushedAt === 'string' && Number.isFinite(Date.parse(r.pushedAt)) ? r.pushedAt : undefined }]
+  })
+}
+
+async function publish({ action, repo, target, creation }: RepoPreview, options: GhOptions) {
   try {
-    if (action === 'fork') {
+    if (action === 'create' && creation) {
+      const data = await ghApi<{ full_name: string; private: boolean }>('user/repos', {
+        ...options, method: 'POST', body: { name: repo.split('/')[1], description: creation.description,
+          private: creation.private, auto_init: creation.autoInit },
+      })
+      check(data?.private === creation.private && isRepository(data.full_name)
+        && data.full_name.toLowerCase() === repo.toLowerCase(), 'unknown-result')
+    } else if (action === 'fork') {
       const data = await ghApi<{ full_name: string; fork: boolean }>('repos/' + repo + '/forks', {
         ...options, method: 'POST', body: { name: target.split('/')[1] },
       })
       check(data?.fork && isRepository(data.full_name) && data.full_name.toLowerCase() === target.toLowerCase(), 'unknown-result')
-    } else {
+    } else if (action === 'star' || action === 'unstar') {
       const result = await ghApi('user/starred/' + repo, { ...options, method: action === 'star' ? 'PUT' : 'DELETE' })
       check(result === undefined, 'unknown-result')
     }
@@ -46,6 +84,11 @@ export class RepositoryActions {
   constructor(private config: ResolvedConfig, private store: AuthStore) {}
 
   async #inspect(login: string, repo: string, action: RepoResult['action'], options: GhOptions) {
+    if (action === 'create') {
+      check(repo.startsWith(login + '/') && !repo.toLowerCase().endsWith('.git'), 'validation')
+      check(!await exists('repos/' + repo, options), 'repo-exists')
+      return { action, target: repo, repositoryId: 0 }
+    }
     const source = await readRepositoryTarget(repo, options)
     const repositoryId = source.id
     check(repositoryId && Number.isSafeInteger(repositoryId) && repositoryId > 0, 'conflict')
@@ -63,8 +106,14 @@ export class RepositoryActions {
   }
 
   async prepare(login: string, request: PanelParams['repoPreview'], options: GhOptions): Promise<RepoPreview> {
-    const { repo, action, root } = request
-    check(isRepository(repo) && redact(repo) === repo && ['star', 'fork', 'clone'].includes(action), 'validation')
+    const { repo, action, root, creation } = request
+    check(isRepository(repo) && redact(repo) === repo && ['star', 'fork', 'clone', 'create'].includes(action), 'validation')
+    if (action === 'create') {
+      check(creation && Object.keys(creation).length === 3 && typeof creation.private === 'boolean'
+        && typeof creation.autoInit === 'boolean' && typeof creation.description === 'string'
+        && creation.description.length <= 350 && !/[\p{Cc}\p{Cf}]/u.test(creation.description)
+        && redact(creation.description) === creation.description, 'validation')
+    } else check(creation === undefined, 'validation')
     check(action === 'clone' ? typeof root === 'string' : root === undefined, 'validation')
     check(actionAllowed(this.config, 'repo.' + action)
       || (action === 'star' && actionAllowed(this.config, 'repo.unstar')), 'read-only')
@@ -72,7 +121,7 @@ export class RepositoryActions {
     check(actionAllowed(this.config, 'repo.' + plan.action), 'read-only')
     if (action === 'clone') plan.target = await cloneDestination(root!, repo)
     options.signal?.throwIfAborted()
-    const { repositoryId: _id, ...preview } = this.tickets.issue({ ...plan, login, repo, host: this.config.host })
+    const { repositoryId: _id, ...preview } = this.tickets.issue({ ...plan, login, repo, creation, host: this.config.host })
     return preview
   }
 
@@ -88,7 +137,7 @@ export class RepositoryActions {
     options.signal?.throwIfAborted()
     const result = { repo, target, action }
     if (action === 'clone') await cloneRepository(target, repo, options)
-    else await publish(result, options)
+    else await publish(preview, options)
     return result
   }
 }

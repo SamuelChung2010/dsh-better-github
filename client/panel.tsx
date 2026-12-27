@@ -12,6 +12,7 @@ import { Actions } from './actions'
 import { ReleaseList } from './releases'
 import { Account, Connect, RepositoryList, RepositoryPicker } from './connection'
 import { RepoMenu, RepositoryHost, type RepositoryServices } from './repository-actions'
+import { Stars, Star, RepoBatch } from './stars'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
@@ -68,6 +69,7 @@ export function Panel(props: PanelProps) {
   const { memory } = props
   const [saved] = React.useState(() => jump ? undefined : memory.resume(workspaceId))
   const [revision, reset] = React.useReducer((n: number) => n + 1, 0)
+  const [stars, changed] = React.useReducer((n: number) => n + 1, 0)
   const access = useRead<'status'>(undefined, { op: 'status', workspaceId, refresh: revision > 0 }, revision)
   // Only resume the last panel in the same workspace, while rechecking gh live.
   const recent = saved && saved === memory.resume(workspaceId) && !revision && !access.error ? saved : undefined
@@ -90,10 +92,12 @@ export function Panel(props: PanelProps) {
           onClick={props.returnToSession}>{t('backSession')}</Button></header>
         <Notice error="differentHost" />
       </div> : status?.login ? <ReadCache.Provider value={reads}>
+        <Stars.Provider value={{ revision: stars + revision, changed, locale }}>
         <RepositoryHost.Provider value={props}>
           <Browser key={scope} {...props} incoming={incoming} status={status}
             workspaceId={workspaceId} locale={locale} refresh={refresh} refreshKey={revision} />
         </RepositoryHost.Provider>
+        </Stars.Provider>
       </ReadCache.Provider>
         : <div className="bgh-page"><div className="bgh-heading">{incoming &&
           <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={props.returnToSession}>{t('backSession')}</Button>}
@@ -142,7 +146,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
     update({ number: undefined, section: undefined })
     requestAnimationFrame(() => {
       if (list.current) list.current.scrollTop = top.current
-      const control = opener.current?.isConnected ? opener.current : list.current?.querySelector<HTMLInputElement>('input[type="search"]')
+      const control = opener.current?.isConnected ? opener.current : list.current?.querySelector<HTMLInputElement>('.bgh-catalog input[type="search"]')
       control?.focus({ preventScroll: true })
     })
   }
@@ -168,35 +172,35 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
   const target: Target | undefined = number ? { repo, kind, number } : undefined
   return <>
     {!incoming && visited && <div className="bgh-pane" hidden={!!number} ref={list}>
-      <div className="bgh-page">
-        <header className="bgh-heading">
-          <div className="bgh-name"><h1>{t('panel')}</h1>
-            <Button size="sm" className="bgh-repo" onClick={() => show('repo')}
-              aria-label={repo ? t('switchRepo') + ' · ' + repo : t('chooseRepo')}>
-              <span>{repo || t('chooseRepo')}</span><IconChevronDownOutlineRegular size={12} />
-            </Button>
-            {repo && <RepoMenu repo={repo} status={status} select={chooseRepo} />}
-            {(status.readOnly || !status.allowedActions.length) && <span className="bgh-quiet">{t('readOnly')}</span>}
-          </div>
-          <div className="bgh-actions">
+      <div className={repo ? 'bgh-page' : 'bgh-page bgh-repo-home'}>
+        <RepositoryList key={repo} status={status} current={repo} recent={nav.recent}
+          refresh={refresh} revision={refreshKey} select={chooseRepo} toolbar={<>
             <Button size="sm" icon={<IconUserOutlineRegular size={14} />} onClick={() => show('account')}
               aria-label={t('accounts') + ' · ' + login} className="bgh-login"><span>{login}</span></Button>
             <Button variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={14} />}
               aria-label={t('refresh')} className="bgh-refresh" onClick={refresh}><span>{t('refresh')}</span></Button>
-            {nav.extra && repo
-              ? <Link href={'https://' + status.host + '/' + repo + '/' + (nav.extra === 'history' ? 'commits' : nav.extra)}>{t('viewWeb')}</Link>
-              : create}
-          </div>
-        </header>
-        {repo ? <Catalog key={repo} nav={nav} ctx={{ ...ctx, revision: listRevision }} update={update} open={open} />
-          : <div className="bgh-empty bgh-repo-home">
-            <div className="bgh-empty-intro">
-              <h2>{t('noRepository')}</h2>
-              <p>{t('noRepoListHelp')}</p>
+            {!repo && <Button size="sm" onClick={() => show('repo')}>{t('chooseRepo')}</Button>}
+          </>}>
+          {repo && <>
+            <div className="bgh-heading bgh-repository">
+              <div className="bgh-name">
+                <Button size="sm" className="bgh-repo" onClick={() => show('repo')}
+                  aria-label={repo ? t('switchRepo') + ' · ' + repo : t('chooseRepo')}>
+                  <span>{repo || t('chooseRepo')}</span><IconChevronDownOutlineRegular size={12} />
+                </Button>
+                {repo && <RepoBatch key={repo} status={status} names={[repo]}>
+                  <Star repo={repo} status={status} />
+                  <RepoMenu repo={repo} status={status} select={chooseRepo} />
+                </RepoBatch>}
+                {(status.readOnly || !status.allowedActions.length) && <span className="bgh-quiet">{t('readOnly')}</span>}
+              </div>
+              {nav.extra && repo
+                ? <Link href={'https://' + status.host + '/' + repo + '/' + (nav.extra === 'history' ? 'commits' : nav.extra)}>{t('viewWeb')}</Link>
+                : create}
             </div>
-            <RepositoryList status={status} current={repo} recent={nav.recent}
-              refresh={refresh} select={chooseRepo} revision={refreshKey} />
-          </div>}
+            <Catalog nav={nav} ctx={{ ...ctx, revision: listRevision }} update={update} open={open} />
+          </>}
+        </RepositoryList>
       </div>
     </div>}
     {target && <div className="bgh-pane bgh-detail-pane" key={target.number}>

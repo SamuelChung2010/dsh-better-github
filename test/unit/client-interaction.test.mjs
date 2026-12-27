@@ -34,6 +34,7 @@ async function mount(t, responses = {}, configure, composer, clock = Date) {
   const calls = [], signals = [], failures = []
   const host = loadClient({ ...env, Date: clock, fetch: async (path, options) => {
     const { login, data } = JSON.parse(options.body)
+    if (data.op === 'repoStats' && !responses.repoStats) return { json: async () => ({ ok: true, value: [] }) }
     calls.push(data)
     signals.push(options.signal)
     try {
@@ -213,9 +214,9 @@ test('Release is lazy, read-only, searchable and cached in the active workspace'
   await click(get('.bgh-row'))
   assert.match(get('.bgh-markdown').textContent, /Keyboard fixes/u)
   assert.equal(get('.bgh-release-notes a').href, release.url)
-  await input(get('input[type=search]'), 'v3')
+  await input(get('.bgh-catalog input[type=search]'), 'v3')
   assert.equal(get('.bgh-row'), null)
-  await input(get('input[type=search]'), 'V2')
+  await input(get('.bgh-catalog input[type=search]'), 'V2')
   assert.ok(get('.bgh-row'))
   await leave()
   await render()
@@ -350,11 +351,11 @@ test('refresh re-detects a changed origin within the same DSH workspace and rese
   const { calls, get, click, input } = await mount(t, {
     status: data => data.refresh ? { ...status, workspace: { ...status.workspace, repo: 'octo-lab/keel' } } : status,
   })
-  await input(get('input[type=search]'), '#128')
+  await input(get('.bgh-catalog input[type=search]'), '#128')
   await click('刷新')
   assert.equal(calls.at(-1).repo, 'octo-lab/keel')
   assert.equal(calls.at(-1).op, 'list')
-  assert.equal(get('input[type=search]').value, '')
+  assert.equal(get('.bgh-catalog input[type=search]').value, '')
   assert.equal(get('.bgh-repo span').textContent, 'octo-lab/keel')
 })
 
@@ -481,7 +482,7 @@ for (const cancel of ['typing', 'blur', 'none']) {
       list: data => data.query ? delayed.promise : defaults.list,
       detail: { ...issue, number: 555, title: 'Fresh' },
     })
-    const field = get('input[type=search]')
+    const field = get('.bgh-catalog input[type=search]')
     await act(async () => field.focus())
     await input(field, 'keyword')
     assert.equal(get('.bgh-row'), null)
@@ -507,6 +508,25 @@ test('empty open filter offers all states without claiming a repository has neve
   assert.match(get('main').textContent, /暂无 Issue/u)
 })
 
+test('global repository search is independent of the issue filter and Escape restores it', async t => {
+  const { calls, get, input, window } = await mount(t, {
+    repos: { items: [{ name: 'lin/notes', private: true, description: 'Notes' }], more: false },
+  })
+  const local = get('.bgh-catalog input[type=search]')
+  await input(local, 'keep')
+  const global = get('.bgh-global input[type=search]')
+  await input(global, 'notes')
+  const press = key => act(async () => global.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true })))
+  await press('Enter')
+  assert.equal(get('.bgh-catalog').hidden, true)
+  assert.equal(calls.find(q => q.op === 'repos').query, 'notes')
+  assert.match(get('.bgh-repos').textContent, /lin\/notes/u)
+  await press('Escape')
+  assert.equal(get('.bgh-catalog').hidden, false)
+  assert.equal(local.value, 'keep')
+  assert.equal(global.value, '')
+})
+
 test('an empty workspace lists accessible repositories inline and opens the selected repo', async t => {
   const { calls, get, click, document } = await mount(t, {
     status: { ...status, workspace: { repo: null, branch: null, remote: null } },
@@ -526,7 +546,7 @@ test('an empty workspace lists accessible repositories inline and opens the sele
   await click(rows.find(row => row.textContent.includes('octo-lab/harbor')))
   assert.equal(calls.at(-1).op, 'list')
   assert.equal(calls.at(-1).repo, 'octo-lab/harbor')
-  assert.match(get('.bgh-heading').textContent, /octo-lab\/harbor/u)
+  assert.match(get('.bgh-repository').textContent, /octo-lab\/harbor/u)
   assert.equal(get('.bgh-repo-home'), null)
 })
 

@@ -6,7 +6,7 @@ import { GhError, ghApi, isLogin, isRepository, redact } from './gh.js'
 import { readWorkspace } from './git.js'
 import { readGitHub } from './reads.js'
 import { WritePreviews } from './writes.js'
-import { RepositoryActions } from './repository-actions.js'
+import { RepositoryActions, repositoryStats } from './repository-actions.js'
 
 export const PANEL_ROUTE = '/api/dsh-better-github'
 const MAX_REQUEST = 320 * 1024
@@ -92,7 +92,8 @@ async function parse(request: Request, signal: AbortSignal): Promise<Envelope> {
   if (data.op === 'favorites') only('repo', 'pin')
   if (data.op === 'baseline') only('repo', 'number', 'sha')
   if (data.op === 'preview') only('mutation')
-  if (data.op === 'repoPreview') only('action', 'repo', 'root')
+  if (data.op === 'repoStats') only('repos')
+  if (data.op === 'repoPreview') only('action', 'repo', 'root', 'creation')
   if (data.op === 'confirm' || data.op === 'repoConfirm' || data.op === 'dismiss') {
     only('ticket')
     if (typeof data.ticket !== 'string' || !data.ticket || data.ticket.length > 64) failure('validation')
@@ -169,6 +170,7 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
     const options = { host: config.host, timeoutMs: config.commandTimeoutMs, signal }
     switch (data.op) {
       case 'repoPreview': return repositories.prepare(login, data, options)
+      case 'repoStats': return repositoryStats(login, data.repos, options)
       case 'repoConfirm':
         try { return await repositories.confirm(login, data.ticket, options) }
         finally { onWrite?.() }
