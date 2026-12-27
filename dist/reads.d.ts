@@ -6,5 +6,7 @@ type Reader = {
     run(args: string[], options: GhOptions): Promise<GhResult>;
 };
 /** All read operations use a single bounded page. Tests substitute a recording transport. */
-export declare function readGitHub(request: ReadRequest, opts: GhOptions, cli?: Reader): Promise<ReadResults[keyof ReadResults]>;
+export declare function readGitHub(request: ReadRequest, opts: GhOptions & {
+    login?: string;
+}, cli?: Reader): Promise<ReadResults[keyof ReadResults]>;
 export {};

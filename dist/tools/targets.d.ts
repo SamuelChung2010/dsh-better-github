@@ -27,6 +27,8 @@ type Args = Record<string, unknown>;
 export declare function readRepositoryTarget(repo: string, opts: GhOptions): Promise<{
     full_name: string;
     default_branch?: string;
+    id?: number;
+    allow_forking?: boolean;
 }>;
 /** Mirror the panel's known blockers, including states where GitHub still says mergeable=true. */
 export declare function canMerge(pr: RestTarget): boolean;

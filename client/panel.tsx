@@ -11,12 +11,13 @@ import { History } from './history'
 import { Actions } from './actions'
 import { ReleaseList } from './releases'
 import { Account, Connect, RepositoryList, RepositoryPicker } from './connection'
+import { RepoMenu, RepositoryHost, type RepositoryServices } from './repository-actions'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
 import { useWorkspace, type Selector, type WorkspaceHooks } from './workspace'
 
-interface PanelProps extends WorkspaceHooks {
+interface PanelProps extends WorkspaceHooks, RepositoryServices {
   memory: PanelMemory
   t: Translate
   useLocale: Selector<{ active: string }>
@@ -89,8 +90,10 @@ export function Panel(props: PanelProps) {
           onClick={props.returnToSession}>{t('backSession')}</Button></header>
         <Notice error="differentHost" />
       </div> : status?.login ? <ReadCache.Provider value={reads}>
-        <Browser key={scope} {...props} incoming={incoming} status={status}
-          workspaceId={workspaceId} locale={locale} refresh={refresh} refreshKey={revision} />
+        <RepositoryHost.Provider value={props}>
+          <Browser key={scope} {...props} incoming={incoming} status={status}
+            workspaceId={workspaceId} locale={locale} refresh={refresh} refreshKey={revision} />
+        </RepositoryHost.Provider>
       </ReadCache.Provider>
         : <div className="bgh-page"><div className="bgh-heading">{incoming &&
           <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={props.returnToSession}>{t('backSession')}</Button>}
@@ -172,6 +175,7 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
               aria-label={repo ? t('switchRepo') + ' · ' + repo : t('chooseRepo')}>
               <span>{repo || t('chooseRepo')}</span><IconChevronDownOutlineRegular size={12} />
             </Button>
+            {repo && <RepoMenu repo={repo} status={status} select={chooseRepo} />}
             {(status.readOnly || !status.allowedActions.length) && <span className="bgh-quiet">{t('readOnly')}</span>}
           </div>
           <div className="bgh-actions">

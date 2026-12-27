@@ -21,10 +21,14 @@ interface GitOptions {
     timeoutMs?: number;
     /** Enables only the isolated bare checkout's GitHub credential helper. */
     pushHost?: string;
+    /** Clones run from an exclusively reserved empty directory. */
+    cloneHost?: string;
     objectDirectory?: string;
 }
 /** Capture bounded output. CLI arguments are passed directly, without a shell. */
 export declare function runGit(cwd: string, args: string[], options?: GitOptions): Promise<GitResult>;
+/** Command-line-only settings. Never save the helper or credentials in a checkout. */
+export declare function gitTransportArgs(): string[];
 /** Resolve the current branch, then prefer origin, upstream, or one unambiguous repository. */
 export declare function readWorkspace(cwd: string, signal?: AbortSignal, host?: string): Promise<WorkspaceInfo>;
 export interface PushPlan {

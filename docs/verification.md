@@ -1,3 +1,13 @@
+# 未发布 · 仓库操作与搜索
+
+2026-12-27，Windows 11，已安装 DSH 0.4.0-rc.1。使用独立临时 Profile、测试浏览器和 Fake gh。构建、类型检查、231 项单元测试与 17 项 E2E 均通过。测试使用本地 Git 仓库完成实际检出，覆盖目录占用、链接、并发创建和失败保留文件。模拟 GitHub 覆盖权限、账号、票据重放、状态变化和个人 Fork 冲突。
+
+实际 Web 宿主通过 browse、emptyWorkspace、repositoryActions。与官方自动化任务页对比标题位置和字体，仓库列表搜索、菜单、克隆预览与重名拦截通过。标星、取消标星和 Fork 共 3 次模拟写入。另复跑 repositoryActions，用模拟克隆结果验证了实际 DSH 工作区创建及打开。
+
+![公开仓库搜索与操作菜单](screenshots/repository-menu.png)
+
+未使用真实凭据或向 GitHub 写入。未验证真实网络克隆、大仓库、原生目录选择器实际选取、组织 Fork、旧版宿主或全套发布包回归。本轮未打包发布。
+
 # 未发布：无远程工作区仓库列表
 
 2026-12-27 在 Windows 11 的已安装 DeepSeek Harness Desktop `0.4.0-rc.1`（构建 `ffc697bec91f2534da31a64de8202ae0f2deae60`）上验收。使用独立临时 Profile、测试浏览器、模拟仓库和模拟 GitHub CLI，未使用真实凭据、未向 GitHub 写入、未修改正式 Profile。本轮为本地开发验收，未修改版本号、未生成发布包、未推送或发布。

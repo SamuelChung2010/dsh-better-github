@@ -6,6 +6,7 @@ import { GhError, ghApi, isLogin, isRepository, redact } from './gh.js'
 import { readWorkspace } from './git.js'
 import { readGitHub } from './reads.js'
 import { WritePreviews } from './writes.js'
+import { RepositoryActions } from './repository-actions.js'
 
 export const PANEL_ROUTE = '/api/dsh-better-github'
 const MAX_REQUEST = 320 * 1024
@@ -27,7 +28,7 @@ interface RouteDeps {
   onWrite?(): void
   config: ResolvedConfig
   store: AuthStore
-  /** Only resolve registered workspace ids. Never take a path from the browser. */
+  /** Workspace discovery only resolves registered IDs. Clone has a separate destination check. */
   workspacePath(id: string): string | undefined
 }
 
@@ -91,7 +92,8 @@ async function parse(request: Request, signal: AbortSignal): Promise<Envelope> {
   if (data.op === 'favorites') only('repo', 'pin')
   if (data.op === 'baseline') only('repo', 'number', 'sha')
   if (data.op === 'preview') only('mutation')
-  if (data.op === 'confirm' || data.op === 'dismiss') {
+  if (data.op === 'repoPreview') only('action', 'repo', 'root')
+  if (data.op === 'confirm' || data.op === 'repoConfirm' || data.op === 'dismiss') {
     only('ticket')
     if (typeof data.ticket !== 'string' || !data.ticket || data.ticket.length > 64) failure('validation')
   }
@@ -102,6 +104,7 @@ async function parse(request: Request, signal: AbortSignal): Promise<Envelope> {
 export function panelRoute({ config, marks, store, workspacePath, changes, onWrite }: RouteDeps) {
   const lifetime = new AbortController()
   const previews = new WritePreviews(config, store)
+  const repositories = new RepositoryActions(config, store)
   let inFlight = 0
   // Git remotes can outlive a rename. The repository endpoint follows GitHub's
   // redirect, whereas the search qualifier requires the current full_name.
@@ -154,16 +157,21 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
     if (data.op === 'status') return status(data, signal)
     if (data.op === 'dismiss') {
       previews.dismiss(data.ticket)
+      repositories.tickets.dismiss(data.ticket)
       return null
     }
     if (!login || !isLogin(login)) failure('not-connected')
     // The OS login may have changed in another terminal. Never project fresh
     // repository data or prepare a change under a cached account name.
-    const current = await store.status(signal, data.op === 'confirm' ? false : 'live')
+    const current = await store.status(signal, data.op === 'confirm' || data.op === 'repoConfirm' ? false : 'live')
     if (!current.login) failure('not-connected')
     if (current.login !== login) failure('account-changed')
     const options = { host: config.host, timeoutMs: config.commandTimeoutMs, signal }
     switch (data.op) {
+      case 'repoPreview': return repositories.prepare(login, data, options)
+      case 'repoConfirm':
+        try { return await repositories.confirm(login, data.ticket, options) }
+        finally { onWrite?.() }
       case 'preview': return previews.prepare(login, data.mutation, options)
       case 'confirm':
         try { return await previews.confirm(login, data.ticket, options) }
@@ -179,7 +187,7 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
       case 'history': case 'branches':
       case 'commits': case 'compare':
       case 'threads': case 'files': case 'checks': case 'labels': case 'assignees':
-        return readGitHub(data, options)
+        return readGitHub(data, { ...options, login })
       default: return failure('validation')
     }
   }
@@ -205,6 +213,6 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
 
   return {
     fetch,
-    dispose() { lifetime.abort(); lastRepo = undefined; previews.dispose() },
+    dispose() { lifetime.abort(); lastRepo = undefined; previews.dispose(); repositories.tickets.dispose() },
   }
 }

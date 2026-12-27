@@ -43,6 +43,7 @@ function jsonFields(value) {
 function metadata(repo) {
   return {
     ...repo, name: repo.full_name.split('/')[1], owner: { login: repo.full_name.split('/')[0] },
+    allow_forking: !repo.private,
     html_url: 'https://github.com/' + repo.full_name, visibility: repo.private ? 'private' : 'public',
   }
 }
@@ -190,7 +191,11 @@ function read(state, path, params) {
   if (path === 'repos/octo-lab/old-harbor') path = 'repos/octo-lab/harbor'
   if (path === 'user') return { login: state.login, name: 'Lin', html_url: 'https://github.com/' + state.login, public_repos: 2 }
   if (path === 'user/orgs') return [{ login: 'octo-lab' }]
-  if (path === 'user/repos') return page(state.repositories.map(metadata), params)
+  if (path === 'user/repos') {
+    const repos = params.get('type') === 'owner'
+      ? state.repositories.filter(repo => repo.full_name.startsWith(state.login + '/')) : state.repositories
+    return page(repos.map(metadata), params)
+  }
   if (path === 'rate_limit') return { rate: { remaining: 4970, reset: Math.floor(Date.now() / 1000) + 600 } }
   if (path.startsWith('search/')) {
     const q = params.get('q') ?? ''
@@ -198,11 +203,13 @@ function read(state, path, params) {
     if (path === 'search/issues') {
       hits = issueSearch(state, q, params.get('sort') ?? 'updated', params.get('order') ?? 'desc').result.map(summary)
     } else if (path === 'search/repositories') {
-      const owner = q.match(/(?:^|\s)(?:user|org):(\S+)/u)?.[1]?.toLowerCase()
-      const text = (q.match(/"([^"]+)"/u)?.[1] ?? q.replace(/(?:in|org|user|fork):\S+/gu, '').trim()).toLowerCase()
+      const terms = q.replace(/"[^"]*"/gu, '')
+      const owner = terms.match(/(?:^|\s)(?:user|org):(\S+)/u)?.[1]?.toLowerCase()
+      const publicOnly = terms.split(/\s+/u).includes('is:public')
+      const text = (q.match(/"([^"]+)"/u)?.[1] ?? q.replace(/(?:in|org|user|fork|is):\S+/gu, '').trim()).toLowerCase()
       hits = state.repositories.filter(repo => {
         const [login, name] = repo.full_name.toLowerCase().split('/')
-        return (!owner || owner === login) && name.includes(text)
+        return (!publicOnly || !repo.private) && (!owner || owner === login) && name.includes(text)
       }).map(metadata)
     } else unsupported()
     return { total_count: hits.length, incomplete_results: false, items: page(hits, params, 1000) }
@@ -280,6 +287,18 @@ function fields(item, body, limited) {
 
 function write(state, path, body) {
   const { repo, data, section, item, suffix, extra } = lookup(state, path)
+  if (section === 'forks' && method === 'POST') {
+    if (!metadata(repo).allow_forking) fail(403, 'Forking disabled')
+    if (body?.name !== repo.full_name.split('/')[1] || Object.keys(body).length !== 1) unsupported()
+    const full_name = state.login + '/' + body.name
+    if (state.projects[full_name]) fail(422, 'Name already taken')
+    const fork = { ...repo, id: state.nextId++, full_name, fork: true }
+    state.repositories.push(fork)
+    state.projects[full_name] = {
+      items: [], comments: {}, reviews: {}, inline: {}, files: {}, checks: {}, labels: [], assignees: [],
+    }
+    return metadata(fork)
+  }
   if (!['issues', 'pulls'].includes(section)) unsupported()
   const actor = { login: state.login }
   const limited = state.mode === 'limited'
@@ -400,6 +419,18 @@ function handle(state, body) {
   if (command !== 'api' || !target) unsupported()
   const [path, query] = target.split('?')
   if (path === 'graphql' && method === 'POST') return graphql(state, body)
+  if (/^user\/starred\/[^/]+\/[^/]+$/u.test(path)) {
+    const { repo } = lookup(state, 'repos/' + path.slice('user/starred/'.length))
+    const stars = state.stars ??= {}
+    const starred = new Set(stars[state.login])
+    if (method === 'GET') {
+      if (!starred.has(repo.id)) fail()
+    } else if (method === 'PUT') starred.add(repo.id)
+    else if (method === 'DELETE') starred.delete(repo.id)
+    else unsupported()
+    stars[state.login] = [...starred]
+    return // 204 No Content
+  }
   return method === 'GET' ? read(state, path, new URLSearchParams(query)) : write(state, path, body)
 }
 
@@ -430,6 +461,7 @@ async function main() {
   const lock = writing ? await lockWrite() : undefined
   try {
     const state = JSON.parse(await readFile(file, 'utf8'))
+    state.repositories.forEach((repo, i) => { repo.id ??= i + 1 })
     await appendFile(join(config, 'calls.jsonl'), JSON.stringify({ command, target, method, writing }) + '\n')
     const result = handle(state, body)
     if (writing) {
@@ -445,7 +477,7 @@ async function main() {
 
 try {
   const value = await main()
-  process.stdout.write((typeof value === 'string' ? value : JSON.stringify(value)) + '\n')
+  if (value !== undefined) process.stdout.write((typeof value === 'string' ? value : JSON.stringify(value)) + '\n')
 } catch (error) {
   process.stderr.write(error.message + '\n')
   process.exitCode = 1

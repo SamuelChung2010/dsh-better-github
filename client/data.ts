@@ -26,7 +26,7 @@ export function errorOf(error: unknown): Key {
 
 /** Connection supplies the authenticated cookie/desktop transport. Never keep a token in the client. */
 export async function request<K extends Operation>(login: string | undefined, data: Query<K>, signal?: AbortSignal): Promise<PanelResults[K]> {
-  const uncertain = data.op === 'confirm'
+  const uncertain = data.op === 'confirm' || data.op === 'repoConfirm'
   let payload: ResponseData
   try {
     const response = await fetch('/api/dsh-better-github', {
@@ -39,7 +39,11 @@ export async function request<K extends Operation>(login: string | undefined, da
     }
     payload = await response.json() as ResponseData
     if (payload?.ok !== true && payload?.ok !== false) throw new Error()
-    if (payload.ok && uncertain) {
+    if (payload.ok && data.op === 'repoConfirm') {
+      const result = payload.value
+      if (!result || !('action' in result) || typeof result.target !== 'string' || typeof result.repo !== 'string') throw new Error()
+    }
+    if (payload.ok && data.op === 'confirm') {
       const result = payload.value
       if (!result || !('number' in result) || !Number.isSafeInteger(result.number) || result.number <= 0
         || !('ignored' in result) || !Array.isArray(result.ignored)

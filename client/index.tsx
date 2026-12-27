@@ -8,7 +8,7 @@ import { installReferences, type Jump, type ReferenceContext } from './reference
 import { installImport, type ImportContext } from './import-issue'
 
 const id = 'dsh-better-github'
-export const inject = ['slots', 'locale', 'layout', 'uiWorkspace']
+export const inject = ['slots', 'locale', 'layout', 'uiWorkspace', 'workspaces']
 
 interface Context extends ReferenceContext {
   slots: {
@@ -19,7 +19,11 @@ interface Context extends ReferenceContext {
     inject(name: string, create: () => () => void): unknown
   }
   locale: { register(ns: string, values: typeof dictionaries): () => void; bind(ns: string): Translate }
-  uiWorkspace: { startSession(id: string, options: { prompt: string; whenDraftExists: 'append' }): void }
+  workspaces: { create(input: { path: string }): Promise<{ workspaceId: string }> }
+  uiWorkspace: {
+    startSession(id: string, options: { prompt: string; whenDraftExists: 'append' }): void
+    openWorkspace(id: string): Promise<void>
+  }
   layout: { panelInfo: { getSnapshot(): { activePanelId: string | null } }; selectPanel(id: string | null): void }
   effect(fn: () => () => void, label: string): unknown
 }
@@ -47,6 +51,10 @@ export function apply(ctx: Context & ImportContext) {
         seenHost: (value: string) => { host = value },
         returnToSession: () => ctx.layout.selectPanel(null),
         remember: (value: Navigation) => { navigation = value },
+        openClone: async (path: string) => {
+          const { workspaceId } = await ctx.workspaces.create({ path })
+          await ctx.uiWorkspace.openWorkspace(workspaceId)
+        },
         start: (workspaceId: string, prompt: string) => {
           ctx.uiWorkspace.startSession(workspaceId, { prompt, whenDraftExists: 'append' })
         },

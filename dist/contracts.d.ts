@@ -195,6 +195,7 @@ export interface ReadParams {
     repos: {
         query: string;
         page: number;
+        scope?: 'mine' | 'public';
     };
     repository: {
         repo: string;
@@ -320,12 +321,14 @@ export type Mutation = ({
     method: MergeMethod;
 });
 export type WriteAction = 'issue.create' | 'issue.update' | 'pr.create' | 'pr.update' | 'pr.comment' | 'pr.review' | 'pr.merge';
-export interface Preview {
+export interface Ticket {
     ticket: string;
     login: string;
     host: string;
-    mutation: Mutation;
     expires: number;
+}
+export interface Preview extends Ticket {
+    mutation: Mutation;
     title?: string;
     head?: string;
     mergeStatus?: string;
@@ -334,6 +337,14 @@ export interface Written {
     number: number;
     /** GitHub can silently ignore fields without triage permission. */
     ignored: ('assignees' | 'labels')[];
+}
+export type RepoAction = 'clone' | 'fork' | 'star';
+export interface RepoResult {
+    action: RepoAction | 'unstar';
+    repo: string;
+    target: string;
+}
+export interface RepoPreview extends Ticket, RepoResult {
 }
 export interface PanelParams extends ReadParams {
     favorites: {
@@ -355,6 +366,14 @@ export interface PanelParams extends ReadParams {
     confirm: {
         ticket: string;
     };
+    repoPreview: {
+        repo: string;
+        action: RepoAction;
+        root?: string;
+    };
+    repoConfirm: {
+        ticket: string;
+    };
     dismiss: {
         ticket: string;
     };
@@ -368,6 +387,8 @@ export interface PanelResults extends ReadResults {
     status: Status;
     preview: Preview;
     confirm: Written;
+    repoPreview: RepoPreview;
+    repoConfirm: RepoResult;
     dismiss: null;
 }
 export type RequestData = {

@@ -1,4 +1,4 @@
-/** Local repository discovery and GitHub-only pushes. Never expose a raw remote URL. */
+/** Local repository discovery and GitHub-only transports. Never expose a raw remote URL. */
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -46,12 +46,15 @@ interface GitOptions {
   timeoutMs?: number
   /** Enables only the isolated bare checkout's GitHub credential helper. */
   pushHost?: string
+  /** Clones run from an exclusively reserved empty directory. */
+  cloneHost?: string
   objectDirectory?: string
 }
 
 function gitEnvironment(options: GitOptions): NodeJS.ProcessEnv {
-  const env = childEnv(options.pushHost ?? 'github.com', !!options.pushHost)
-  if (!options.pushHost) {
+  const host = options.pushHost ?? options.cloneHost
+  const env = childEnv(host ?? 'github.com', !!host)
+  if (!host) {
     // Local inspection never needs gh config or login-bearing proxy URLs.
     for (const key of Object.keys(env)) {
       if (/^(?:GH_CONFIG_DIR|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/iu.test(key)) delete env[key]
@@ -64,12 +67,12 @@ function gitEnvironment(options: GitOptions): NodeJS.ProcessEnv {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_NO_REPLACE_OBJECTS: '1',
     GIT_NO_LAZY_FETCH: '1',
-    ...options.pushHost ? { GIT_ALLOW_PROTOCOL: 'https' } : {},
+    ...host ? { GIT_ALLOW_PROTOCOL: 'https' } : {},
     ...options.objectDirectory ? { GIT_OBJECT_DIRECTORY: options.objectDirectory } : {},
   }
 }
 
-/** A push starts both git-remote-https and credential helpers. Stop the whole
+/** Git starts both git-remote-https and credential helpers. Stop the whole
  * transport before cleaning up its temporary repository. */
 function stopGit(child: ChildProcess, transport: boolean): void {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
@@ -106,10 +109,13 @@ export function runGit(cwd: string, args: string[], options: GitOptions = {}): P
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     // On Windows, resolve git.exe outside the untrusted checkout.
-    const transport = !!options.pushHost
+    const transport = !!(options.pushHost || options.cloneHost)
+    const env = gitEnvironment(options)
+    // Never discover a parent checkout's config (credential helpers, URL rewrites, filters).
+    if (options.cloneHost) env.GIT_CEILING_DIRECTORIES = dirname(cwd)
     const child = spawn('git', ['-C', cwd, ...args], {
       cwd: dirname(process.execPath),
-      env: gitEnvironment(options),
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: transport && process.platform !== 'win32',
       windowsHide: true,
@@ -146,6 +152,15 @@ export function runGit(cwd: string, args: string[], options: GitOptions = {}): P
         : { code: code ?? -1, stdout, stderr })
     })
   })
+}
+
+/** Command-line-only settings. Never save the helper or credentials in a checkout. */
+export function gitTransportArgs(): string[] {
+  return [
+    '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+    '-c', 'http.followRedirects=false',
+    ...process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [],
+  ]
 }
 
 /** Resolve the current branch, then prefer origin, upstream, or one unambiguous repository. */
@@ -252,9 +267,7 @@ export async function pushBranch(plan: PushPlan, cwd: string, signal: AbortSigna
     if (init.code !== 0) throw new Error('Could not prepare an isolated Git repository.')
     const targetRef = 'refs/heads/' + plan.branch
     const result = await runGit(bare, [
-      '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
-      '-c', 'http.followRedirects=false',
-      ...process.platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [],
+      ...gitTransportArgs(),
       'push', '--no-follow-tags', '--recurse-submodules=no',
       ...plan.lease ? ['--force-with-lease=' + targetRef + ':' + plan.lease] : [],
       '--', 'https://' + plan.host + '/' + plan.repo + '.git', plan.sha + ':' + targetRef,

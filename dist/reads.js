@@ -26,7 +26,9 @@ function validate(req) {
     if (!req || typeof req !== 'object' || Array.isArray(req)
         || typeof req.op !== 'string' || !Object.hasOwn(FIELDS, req.op))
         invalid();
-    const keys = FIELDS[req.op];
+    const keys = req.op === 'repos' && req.scope !== undefined ? [...FIELDS.repos, 'scope'] : FIELDS[req.op];
+    if (req.op === 'repos' && req.scope !== undefined && req.scope !== 'mine' && req.scope !== 'public')
+        invalid();
     if (Object.keys(req).length !== keys.length + 1 || keys.some(key => !Object.hasOwn(req, key)))
         invalid();
     if ('repo' in req && !isRepository(req.repo))
@@ -146,15 +148,26 @@ export async function readGitHub(request, opts, cli = { graphql: ghGraphql, api:
     }
     if (request.op === 'repos') {
         const query = request.query.trim();
-        if (!query)
-            return page('user/repos?sort=pushed&direction=desc', request.page, SEARCH_SIZE, repository);
+        const { scope } = request;
+        if (scope === 'mine' && !opts.login)
+            invalid();
+        if (!query) {
+            if (scope === 'public')
+                invalid();
+            return page('user/repos?' + (scope === 'mine' ? 'type=owner&' : '') + 'sort=pushed&direction=desc', request.page, SEARCH_SIZE, repository);
+        }
         if (isRepository(query)) {
             if (request.page !== 1)
                 invalid();
-            return { items: [repository(row(await get('repos/' + query)))], more: false };
+            const data = row(await get('repos/' + query));
+            const item = repository(data);
+            const include = scope === 'mine' ? item.name.split('/')[0].toLowerCase() === opts.login.toLowerCase()
+                : scope !== 'public' || (!item.private && (data.visibility ?? 'public') === 'public');
+            return { items: include ? [item] : [], more: false };
         }
+        const filter = scope === 'mine' ? ' user:' + opts.login : scope === 'public' ? ' is:public' : '';
         const params = new URLSearchParams({
-            q: literal(query) + ' in:name fork:true', per_page: String(SEARCH_SIZE), page: String(request.page),
+            q: literal(query) + ' in:name fork:true' + filter, per_page: String(SEARCH_SIZE), page: String(request.page),
         });
         return searchResults(await get('search/repositories?' + params), request.page, repository);
     }

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 宿主注册 | [src/index.ts](../src/index.ts) | 注入工具、审批、系统提示和连接。按宿主作用域注册和释放。 |
 | DSH 客户端 | [client/index.tsx](../client/index.tsx) · [panel.tsx](../client/panel.tsx) | 使用宿主 React、语言、插槽、工作区和布局。内存中保留导航和最近访问。收藏名和已审提交另行保存。 |
-| 面板协议 | [contracts.ts](../src/contracts.ts) · [routes.ts](../src/routes.ts) | 分辨联合类型约束请求和响应。运行时校验消息形状和字段，拒绝浏览器指定服务器、命令、任意端点或本地路径。 |
+| 面板协议 | [contracts.ts](../src/contracts.ts) · [routes.ts](../src/routes.ts) | 分辨联合类型约束请求和响应。运行时校验消息形状和字段，拒绝浏览器指定服务器、命令或任意端点。只有克隆预览接受本地父目录。 |
 | 读模型 | [reads.ts](../src/reads.ts) · [projections.ts](../src/projections.ts) | 固定 API 路径与参数，校验数据形状，按显示所需字段投影。 |
 | 用户写入 | [writes.ts](../src/writes.ts) · [editor.tsx](../client/editor.tsx) | 生成预览，保存不可变的操作副本，凭一次性票据确认。 |
 | Agent | [tools](../src/tools) · [approval.ts](../src/approval.ts) | JSON Schema、执行上下文、分页、输出预算、动作授权、原生审批及写前复核。 |
@@ -61,6 +61,12 @@ gh 负责凭据。插件解析 `gh auth status --hostname … --json hosts` 的�
 ## 0.4.1 工作区兼容
 
 DSH 0.4 把工作区目录移入其默认环境：宿主 `Workspace.path` 被移除，改为 `defaultEnvironmentId` 与 `environments.mainDirectory(id)`。[工作区解析](../src/workspace.ts)先判断注册表是否提供环境接口：有则只读取默认环境主目录，无则回退旧 `Workspace.path`。新接口存在时，缺失工作区、缺失环境或 `mainDirectory()` 异常一律返回无目录，不回退到可能过期的 `path`。带 `workspaceId` 的请求解析失败时不会改用 `workspaceDir`，避免把另一个目录的仓库显示给当前工作区；`workspaceDir` 仅用于没有工作区 ID 的宿主或调用方。协议和多目录限制保持不变：客户端只提交 ID，多目录工作区使用默认环境主目录，不引入会话目录跟随。
+
+## 仓库操作（未发布）
+
+[仓库操作](../src/repository-actions.ts)只在所有者页面开放。repo.clone、repo.fork、repo.star、repo.unstar 分别受只读和动作白名单约束。repoPreview 核对源仓库名称与数字 ID，明确账号、动作和目标。repoConfirm 只接收两分钟内有效的一次性票据，重新核对身份、权限、仓库和标星状态或 Fork 目标可用性。与 Issue/PR 票据分开存放，关闭或卸载时释放。
+
+[克隆](../src/clone.ts)按宿主配置构造 HTTPS 地址，通过 gh 凭据助手认证，禁用重定向、模板、钩子及子模块递归。父目录必须为已有绝对路径，拒绝链接路径和危险名称，确认时独占新建子目录。失败或取消后可能保留部分文件，避免自动删除用户数据。
 
 ## 无远程工作区的仓库列表
 

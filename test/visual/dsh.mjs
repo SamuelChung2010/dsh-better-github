@@ -15,7 +15,7 @@ const prTitle = '为会话侧栏添加快捷搜索'
 const execute = promisify(execFile)
 const output = resolve(root, process.env.BGH_DSH_CLI ? '.dsh-test/screenshots-cli' : '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, emptyWorkspace, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
+const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, emptyWorkspace, recovery, importIssue, session, approvals, performance: performanceChecks, repositoryActions, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('importIssue') || include('session') || include('approvals') ? await createModel() : undefined
@@ -573,6 +573,70 @@ async function emptyWorkspace() {
   } finally {
     if (changed) await git('remote', 'set-url', 'origin', url)
   }
+}
+
+async function repositoryActions() {
+  await open()
+  await launch()
+  await item(128).waitFor()
+  const repo = 'octo-lab/harbor'
+  const actions = (node = panel()) => button('仓库操作 · ' + repo, node)
+  await button('切换仓库 · ' + repo).click()
+  await button('搜索范围 · 全部仓库', dialog()).click()
+  await choose('公开仓库')
+  await dialog().getByRole('searchbox').fill('harbor')
+  await actions(dialog()).click()
+  await capture('repository-menu')
+  await choose('GitHub 标星')
+  const top = dialog().last()
+  await button('在 GitHub 标星', top).waitFor()
+  assert.equal(await writes(), 0)
+  await button('在 GitHub 标星', top).click()
+  await text('已在 GitHub 标星。', top).waitFor()
+  await page.keyboard.press('Escape')
+  await actions(dialog()).click()
+  await choose('GitHub 标星')
+  await button('取消 GitHub 标星', top).click()
+  await text('已取消 GitHub 标星。', top).waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await actions().click()
+  await choose('创建 Fork')
+  await text('lin/harbor', dialog()).waitFor()
+  await capture('fork-preview')
+  assert.equal(await writes(), 2)
+  await button('创建 Fork', dialog()).click()
+  await button('查看 Fork').waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await writes(), 3)
+  await actions().click()
+  await choose('克隆到本地')
+  await button('选择目录', dialog()).waitFor()
+  await capture('clone-folder')
+  // Git transport is tested separately with an isolated local Git fixture.
+  const parent = resolve(h.base, 'projects')
+  await mkdir(resolve(parent, 'harbor'), { recursive: true })
+  await label('保存到宿主机目录', dialog()).fill(parent)
+  await button('预览操作', dialog()).click()
+  await text(/目标名称已被占用/u, dialog()).waitFor()
+  await button('更换目录', dialog()).click()
+  await label('保存到宿主机目录', dialog()).fill(h.base)
+  await button('预览操作', dialog()).click()
+  await button('克隆到本地', dialog()).waitFor()
+  await fits()
+  // Simulate a completed clone. Reserve the directory first so even a missed
+  // interception cannot launch a real Git transport. Never capture this path.
+  const target = resolve(h.base, 'harbor')
+  await mkdir(target)
+  await page.route('**/api/dsh-better-github', async route => {
+    if (route.request().postDataJSON().data.op !== 'repoConfirm') return route.fallback()
+    await route.fulfill({ json: { ok: true, value: { action: 'clone', repo, target } } })
+  })
+  await button('克隆到本地', dialog()).click()
+  await button('打开为工作区', dialog()).click()
+  await panel().waitFor({ state: 'hidden' })
+  await page.getByRole('treeitem').filter({ hasText: 'harbor' }).first().waitFor()
+  assert.equal(await writes(), 3)
 }
 
 async function recovery() {

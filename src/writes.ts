@@ -1,5 +1,5 @@
 /** Owner-initiated mutations. The browser can only confirm an immutable, short-lived preview. */
-import { randomUUID } from 'node:crypto'
+import { Tickets } from './tickets.js'
 import type { Mutation, Preview, Target, Written, WriteAction, Detail } from './contracts.js'
 import type { ResolvedConfig } from './config.js'
 import { ghApi, GhError, type GhOptions, isLogin, isRepository, redact } from './gh.js'
@@ -8,9 +8,6 @@ import { isBranch } from './git.js'
 import { readGitHub } from './reads.js'
 import { readRepositoryTarget } from './tools/targets.js'
 import type { AuthStore } from './auth.js'
-
-const LIFETIME = 2 * 60_000
-const MAX_PENDING = 16
 
 function check(condition: unknown, code = 'validation'): asserts condition {
   if (!condition) throw new GhError(code, 'GitHub operation could not be verified.')
@@ -183,13 +180,9 @@ async function send(m: Mutation, options: GhOptions): Promise<Written> {
 }
 
 export class WritePreviews {
-  readonly #pending = new Map<string, { preview: Preview; timer: NodeJS.Timeout }>()
+  readonly #pending = new Tickets<Preview>()
 
   constructor(private config: ResolvedConfig, private store: AuthStore) {}
-
-  #clearExpired(): void {
-    for (const [id, { preview }] of this.#pending) if (preview.expires <= Date.now()) this.dismiss(id)
-  }
 
   #check(mutation: Mutation): void {
     const action = validateMutation(mutation)
@@ -209,23 +202,14 @@ export class WritePreviews {
     this.#check(m)
     const detail = await this.#inspect(m, options, login)
     options.signal?.throwIfAborted()
-    this.#clearExpired()
-    const preview: Preview = {
-      ticket: randomUUID(), expires: Date.now() + LIFETIME, login,
-      host: this.config.host, mutation: m, title: detail?.title,
+    return this.#pending.issue({
+      login, host: this.config.host, mutation: m, title: detail?.title,
       head: detail?.pull?.head, mergeStatus: detail?.pull?.mergeStatus,
-    }
-    if (this.#pending.size >= MAX_PENDING) this.dismiss(this.#pending.keys().next().value!)
-    const timer = setTimeout(() => this.dismiss(preview.ticket), LIFETIME).unref()
-    this.#pending.set(preview.ticket, { preview, timer })
-    return structuredClone(preview)
+    })
   }
 
   async confirm(login: string, ticket: string, options: GhOptions): Promise<Written> {
-    this.#clearExpired()
-    const preview = this.#pending.get(ticket)?.preview
-    this.dismiss(ticket) // Consume before the first await. Only one request can win.
-    check(preview && preview.login === login && preview.host === this.config.host, 'expired')
+    const preview = this.#pending.take(ticket, login, this.config.host)
     const m = preview.mutation
     this.#check(m)
     if ('number' in m) {
@@ -241,11 +225,10 @@ export class WritePreviews {
   }
 
   dismiss(ticket: string): void {
-    clearTimeout(this.#pending.get(ticket)?.timer)
-    this.#pending.delete(ticket)
+    this.#pending.dismiss(ticket)
   }
 
   dispose(): void {
-    for (const id of this.#pending.keys()) this.dismiss(id)
+    this.#pending.dispose()
   }
 }

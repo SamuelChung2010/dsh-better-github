@@ -1,12 +1,10 @@
 /** Owner-initiated mutations. The browser can only confirm an immutable, short-lived preview. */
-import { randomUUID } from 'node:crypto';
+import { Tickets } from './tickets.js';
 import { ghApi, GhError, isLogin, isRepository, redact } from './gh.js';
 import { actionAllowed } from './approval.js';
 import { isBranch } from './git.js';
 import { readGitHub } from './reads.js';
 import { readRepositoryTarget } from './tools/targets.js';
-const LIFETIME = 2 * 60_000;
-const MAX_PENDING = 16;
 function check(condition, code = 'validation') {
     if (!condition)
         throw new GhError(code, 'GitHub operation could not be verified.');
@@ -172,15 +170,10 @@ async function send(m, options) {
 export class WritePreviews {
     config;
     store;
-    #pending = new Map();
+    #pending = new Tickets();
     constructor(config, store) {
         this.config = config;
         this.store = store;
-    }
-    #clearExpired() {
-        for (const [id, { preview }] of this.#pending)
-            if (preview.expires <= Date.now())
-                this.dismiss(id);
     }
     #check(mutation) {
         const action = validateMutation(mutation);
@@ -199,23 +192,13 @@ export class WritePreviews {
         this.#check(m);
         const detail = await this.#inspect(m, options, login);
         options.signal?.throwIfAborted();
-        this.#clearExpired();
-        const preview = {
-            ticket: randomUUID(), expires: Date.now() + LIFETIME, login,
-            host: this.config.host, mutation: m, title: detail?.title,
+        return this.#pending.issue({
+            login, host: this.config.host, mutation: m, title: detail?.title,
             head: detail?.pull?.head, mergeStatus: detail?.pull?.mergeStatus,
-        };
-        if (this.#pending.size >= MAX_PENDING)
-            this.dismiss(this.#pending.keys().next().value);
-        const timer = setTimeout(() => this.dismiss(preview.ticket), LIFETIME).unref();
-        this.#pending.set(preview.ticket, { preview, timer });
-        return structuredClone(preview);
+        });
     }
     async confirm(login, ticket, options) {
-        this.#clearExpired();
-        const preview = this.#pending.get(ticket)?.preview;
-        this.dismiss(ticket); // Consume before the first await. Only one request can win.
-        check(preview && preview.login === login && preview.host === this.config.host, 'expired');
+        const preview = this.#pending.take(ticket, login, this.config.host);
         const m = preview.mutation;
         this.#check(m);
         if ('number' in m) {
@@ -234,12 +217,10 @@ export class WritePreviews {
         return send(m, options);
     }
     dismiss(ticket) {
-        clearTimeout(this.#pending.get(ticket)?.timer);
-        this.#pending.delete(ticket);
+        this.#pending.dismiss(ticket);
     }
     dispose() {
-        for (const id of this.#pending.keys())
-            this.dismiss(id);
+        this.#pending.dispose();
     }
 }
 //# sourceMappingURL=writes.js.map

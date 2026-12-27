@@ -20,7 +20,7 @@ type Args = Record<string, unknown>
 
 /** gh follows repository redirects. Never carry a write grant across a rename or transfer. */
 export async function readRepositoryTarget(repo: string, opts: GhOptions) {
-  const data = await ghApi<{ full_name: string; default_branch?: string }>('repos/' + repo, opts)
+  const data = await ghApi<{ full_name: string; default_branch?: string; id?: number; allow_forking?: boolean }>('repos/' + repo, opts)
   if (!isRepository(data?.full_name) || data.full_name.toLowerCase() !== repo.toLowerCase()) {
     throw new GhError('conflict', 'Could not verify the repository name. Reopen the intended repository.')
   }

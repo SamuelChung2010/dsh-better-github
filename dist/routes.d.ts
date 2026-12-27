@@ -18,7 +18,7 @@ interface RouteDeps {
     onWrite?(): void;
     config: ResolvedConfig;
     store: AuthStore;
-    /** Only resolve registered workspace ids. Never take a path from the browser. */
+    /** Workspace discovery only resolves registered IDs. Clone has a separate destination check. */
     workspacePath(id: string): string | undefined;
 }
 /** All route state belongs to one injection of the connection service. */
