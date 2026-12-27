@@ -50,6 +50,8 @@ const strings = {
   workspace: ['当前工作区', 'Current workspace'],
   noRepository: ['选择一个 GitHub 仓库', 'Choose a GitHub repository'],
   noRepoHelp: ['当前工作区没有可识别的 GitHub 远程仓库。', 'This workspace has no recognized GitHub remote.'],
+  noRepoListHelp: ['当前工作区没有可识别的 GitHub 远程仓库。可以从下面选择你有权限访问的仓库。', 'This workspace has no recognized GitHub remote. Choose one of the repositories you can access below.'],
+  noRepos: ['没有可用的仓库', 'No repositories available'],
   private: ['私有', 'Private'],
   public: ['公开', 'Public'],
   noResults: ['没有匹配的结果', 'No matches'],

@@ -42,14 +42,23 @@ export function Account({ status, close, refresh }: { status: Status; close(): v
   </Dialog>
 }
 
-export function RepositoryPicker({ status, recent, current, select, close, refresh }: {
-  status: Status; recent?: string[]; current: string; select(name: string): void; close(): void; refresh(): void
-}) {
+interface RepositoryListProps {
+  status: Status
+  recent?: string[]
+  current: string
+  select(name: string): void
+  refresh(): void
+  pickOnSubmit?: boolean
+  revision?: number
+}
+
+/** Repository search and paginated discovery shared by the picker and the empty workspace. */
+export function RepositoryList({ status, recent, current, select, refresh, pickOnSubmit = false, revision = 0 }: RepositoryListProps) {
   const t = useT()
   const [text, setText] = React.useState('')
   const search = useSearchTerm(text)
   const { term, waiting } = search
-  const page = usePages<'repos'>(status.login!, waiting ? null : { op: 'repos', query: term })
+  const page = usePages<'repos'>(status.login!, waiting ? null : { op: 'repos', query: term }, revision)
   const home = status.workspace.repo
   const saved = useRead<'favorites'>(status.login!, recent ? { op: 'favorites' } : null)
   const [override, setPins] = React.useState<string[]>()
@@ -74,7 +83,7 @@ export function RepositoryPicker({ status, recent, current, select, close, refre
     finally { if (!abort.signal.aborted) setSaving(false) }
   }
   React.useEffect(() => {
-    if (!search.submitted || page.loading) return
+    if (!pickOnSubmit || !search.submitted || page.loading) return
     search.cancel()
     const first = (!term && (home || shortcuts[0])) || items[0]?.name
     if (first && !page.error) select(first)
@@ -86,8 +95,8 @@ export function RepositoryPicker({ status, recent, current, select, close, refre
       {name === current && <IconCheckOutlineRegular size={16} />}
     </Button></li>
   )
-  return <Dialog title={t('chooseRepo')} close={close}>
-    <Search focus value={text} change={setText} label={t('searchRepo')}
+  return <>
+    <Search focus={pickOnSubmit} value={text} change={setText} label={t('searchRepo')}
       submit={search.submit} cancel={search.cancel} />
     {saved.value && current && !term && <div className="bgh-actions">
       <Button size="sm" variant="outline" disabled={saving} onClick={toggle}>{t(pinned ? 'unpinRepo' : 'pinRepo')}</Button>
@@ -99,7 +108,16 @@ export function RepositoryPicker({ status, recent, current, select, close, refre
       {!term && shortcuts.map(name => row(name, t(pins.includes(name) ? 'pinned' : 'recentRepo')))}
       {items.map(item => row(item.name, [t(item.private ? 'private' : 'public'), item.description].filter(Boolean).join(' · ')))}
     </ul>
-    {!waiting && !page.loading && !page.error && !items.length && !((home || shortcuts.length) && !term) && <div className="bgh-message">{t('noResults')}</div>}
+    {!waiting && !page.loading && !page.error && !items.length && !((home || shortcuts.length) && !term)
+      && <div className="bgh-message">{t(term ? 'noResults' : 'noRepos')}</div>}
     <More page={waiting ? { ...page, loading: true } : page} refresh={refresh} />
+  </>
+}
+
+export function RepositoryPicker({ status, recent, current, select, close, refresh, revision }: RepositoryListProps & { close(): void }) {
+  const t = useT()
+  return <Dialog title={t('chooseRepo')} close={close}>
+    <RepositoryList status={status} recent={recent} current={current} select={select} refresh={refresh}
+      revision={revision} pickOnSubmit />
   </Dialog>
 }

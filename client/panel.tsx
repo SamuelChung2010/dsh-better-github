@@ -10,7 +10,7 @@ import { ReadCache, useSearchTerm, usePages, useRead } from './data'
 import { History } from './history'
 import { Actions } from './actions'
 import { ReleaseList } from './releases'
-import { Account, Connect, RepositoryPicker } from './connection'
+import { Account, Connect, RepositoryList, RepositoryPicker } from './connection'
 import { DetailPage, type Section } from './detail'
 import type { Jump } from './references'
 import { Editor, type EditorMode } from './editor'
@@ -90,7 +90,7 @@ export function Panel(props: PanelProps) {
         <Notice error="differentHost" />
       </div> : status?.login ? <ReadCache.Provider value={reads}>
         <Browser key={scope} {...props} incoming={incoming} status={status}
-          workspaceId={workspaceId} locale={locale} refresh={refresh} />
+          workspaceId={workspaceId} locale={locale} refresh={refresh} refreshKey={revision} />
       </ReadCache.Provider>
         : <div className="bgh-page"><div className="bgh-heading">{incoming &&
           <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={props.returnToSession}>{t('backSession')}</Button>}
@@ -109,9 +109,10 @@ interface BrowserProps extends PanelProps {
   workspaceId?: string
   locale: string
   refresh(): void
+  refreshKey: number
 }
 
-function Browser({ t, status, locale, start, workspaceId, restore, remember, refresh, incoming, returnToSession }: BrowserProps) {
+function Browser({ t, status, locale, start, workspaceId, restore, remember, refresh, refreshKey, incoming, returnToSession }: BrowserProps) {
   const [nav, setNav] = React.useState<Navigation>(() => {
     if (incoming) return { ...initial(status, workspaceId), ...incoming.target }
     const saved = restore()
@@ -156,13 +157,19 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
     ? <Button variant="primary" size="sm" className="bgh-action" icon={<IconPlusOutlineRegular size={13} />}
       onClick={() => show({ type: make })}>{t(make)}</Button> : null
   const close = () => show(undefined)
+  const chooseRepo = (name: string) => {
+    if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, extra: nav.extra,
+      recent: [...new Set([name, repo, ...(nav.recent ?? [])])].filter(Boolean).slice(0, 6) })
+    close()
+  }
   const target: Target | undefined = number ? { repo, kind, number } : undefined
   return <>
     {!incoming && visited && <div className="bgh-pane" hidden={!!number} ref={list}>
       <div className="bgh-page">
         <header className="bgh-heading">
           <div className="bgh-name"><h1>{t('panel')}</h1>
-            <Button size="sm" className="bgh-repo" onClick={() => show('repo')} aria-label={t('switchRepo') + ' · ' + repo}>
+            <Button size="sm" className="bgh-repo" onClick={() => show('repo')}
+              aria-label={repo ? t('switchRepo') + ' · ' + repo : t('chooseRepo')}>
               <span>{repo || t('chooseRepo')}</span><IconChevronDownOutlineRegular size={12} />
             </Button>
             {(status.readOnly || !status.allowedActions.length) && <span className="bgh-quiet">{t('readOnly')}</span>}
@@ -178,10 +185,13 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
           </div>
         </header>
         {repo ? <Catalog key={repo} nav={nav} ctx={{ ...ctx, revision: listRevision }} update={update} open={open} />
-          : <div className="bgh-empty">
-            <h2>{t('noRepository')}</h2>
-            <p>{t('noRepoHelp')}</p>
-            <Button size="sm" variant="outline" onClick={() => show('repo')}>{t('chooseRepo')}</Button>
+          : <div className="bgh-empty bgh-repo-home">
+            <div className="bgh-empty-intro">
+              <h2>{t('noRepository')}</h2>
+              <p>{t('noRepoListHelp')}</p>
+            </div>
+            <RepositoryList status={status} current={repo} recent={nav.recent}
+              refresh={refresh} select={chooseRepo} revision={refreshKey} />
           </div>}
       </div>
     </div>}
@@ -200,11 +210,8 @@ function Browser({ t, status, locale, start, workspaceId, restore, remember, ref
       </div>
     </div>}
     {dialog === 'account' && <Account status={status} close={close} refresh={refresh} />}
-    {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} current={repo} recent={nav.recent ?? []} close={close} select={name => {
-      if (name !== repo) setNav({ ...initial(status, workspaceId), repo: name, kind, extra: nav.extra,
-        recent: [...new Set([name, repo, ...(nav.recent ?? [])])].filter(Boolean).slice(0, 6) })
-      close()
-    }} />}
+    {dialog === 'repo' && <RepositoryPicker status={status} refresh={refresh} revision={refreshKey}
+      current={repo} recent={nav.recent ?? []} close={close} select={chooseRepo} />}
     {typeof dialog === 'object' && <Editor ctx={ctx} repo={repo} mode={dialog} close={close} success={value => {
       close()
       notify(value)

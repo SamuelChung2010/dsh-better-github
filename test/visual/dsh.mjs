@@ -3,16 +3,19 @@
  * Run all scenarios via npm run test:visual, or pass just one name while debugging.
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { appendFile, cp, mkdir, readFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { createHost, root } from './host.mjs'
 import { createModel, replyLink } from './model.mjs'
 
 const issueTitle = '在会话列表中搜索标题和消息内容'
 const prTitle = '为会话侧栏添加快捷搜索'
+const execute = promisify(execFile)
 const output = resolve(root, process.env.BGH_DSH_CLI ? '.dsh-test/screenshots-cli' : '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
+const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, emptyWorkspace, recovery, importIssue, session, approvals, performance: performanceChecks, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('importIssue') || include('session') || include('approvals') ? await createModel() : undefined
@@ -536,6 +539,40 @@ async function states() {
   await text('ci.example.invalid', panel()).waitFor()
   await fits()
   assert.equal(await writes(), 0)
+}
+
+async function emptyWorkspace() {
+  await open()
+  await launch()
+  await item(128).waitFor()
+  const git = (...args) => execute('git', args, { cwd: h.cwd, windowsHide: true, timeout: 15000 })
+  const { stdout: origin } = await git('remote', 'get-url', 'origin')
+  const url = origin.trim()
+  let changed = false
+  try {
+    await git('remote', 'set-url', 'origin', 'https://example.invalid/no-github-remote.git')
+    changed = true
+    await button('刷新', panel()).click()
+    const welcome = panel().locator('.bgh-repo-home')
+    await welcome.waitFor()
+    await welcome.getByText('lin/field-notes', { exact: true }).waitFor()
+    await welcome.getByText('octo-lab/harbor', { exact: true }).waitFor()
+    assert.equal(await dialog().count(), 0)
+    await capture('empty-workspace')
+    const search = welcome.getByRole('searchbox')
+    await search.fill('harbor')
+    await search.press('Enter')
+    await page.waitForFunction(() => document.querySelectorAll('[data-bgh] .bgh-repo-home .bgh-repos .bgh-row').length === 1)
+    await welcome.locator('.bgh-repos .bgh-row').filter({ hasText: 'octo-lab/harbor' }).waitFor()
+    await capture('empty-workspace-search')
+    await welcome.locator('.bgh-repos .bgh-row').filter({ hasText: 'octo-lab/harbor' }).click()
+    await button('切换仓库 · octo-lab/harbor').waitFor()
+    await item(128).waitFor()
+    await fits()
+    assert.equal(await writes(), 0)
+  } finally {
+    if (changed) await git('remote', 'set-url', 'origin', url)
+  }
 }
 
 async function recovery() {

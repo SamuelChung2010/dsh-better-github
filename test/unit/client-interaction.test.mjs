@@ -507,6 +507,58 @@ test('empty open filter offers all states without claiming a repository has neve
   assert.match(get('main').textContent, /暂无 Issue/u)
 })
 
+test('an empty workspace lists accessible repositories inline and opens the selected repo', async t => {
+  const { calls, get, click, document } = await mount(t, {
+    status: { ...status, workspace: { repo: null, branch: null, remote: null } },
+    repos: { items: [
+      { name: 'lin/field-notes', private: false, description: 'Notes from building Harbor.' },
+      { name: 'octo-lab/keel', private: true, description: '' },
+      { name: 'octo-lab/harbor', private: false, description: 'A workspace for local development.' },
+    ], more: false },
+    list: defaults.list,
+  })
+  assert.deepEqual(calls.map(call => call.op), ['status', 'repos'])
+  assert.match(get('.bgh-repo-home').textContent, /选择一个 GitHub 仓库/u)
+  assert.match(get('.bgh-repo-home').textContent, /lin\/field-notes/u)
+  assert.match(get('.bgh-repo-home').textContent, /octo-lab\/harbor/u)
+  assert.ok(get('.bgh-repo-home input[type=search]'))
+  const rows = [...document.querySelectorAll('.bgh-repo-home .bgh-repos .bgh-row')]
+  await click(rows.find(row => row.textContent.includes('octo-lab/harbor')))
+  assert.equal(calls.at(-1).op, 'list')
+  assert.equal(calls.at(-1).repo, 'octo-lab/harbor')
+  assert.match(get('.bgh-heading').textContent, /octo-lab\/harbor/u)
+  assert.equal(get('.bgh-repo-home'), null)
+})
+
+test('inline repository discovery searches by name and loads more pages', async t => {
+  const { calls, get, click, input, window } = await mount(t, {
+    status: { ...status, workspace: { repo: null, branch: null, remote: null } },
+    repos: data => data.query
+      ? { items: [{ name: 'octo-lab/search-match', private: false, description: '' }], more: false }
+      : data.page === 1
+        ? { items: [
+          { name: 'lin/alpha', private: false, description: '' },
+          { name: 'lin/beta', private: false, description: '' },
+        ], more: true }
+        : { items: [{ name: 'lin/gamma', private: false, description: '' }], more: false },
+    list: defaults.list,
+  })
+  await click('加载更多')
+  assert.deepEqual(calls.filter(call => call.op === 'repos').map(call => [call.query, call.page]),
+    [['', 1], ['', 2]])
+  assert.match(get('.bgh-repo-home').textContent, /lin\/gamma/u)
+  const field = get('.bgh-repo-home input[type=search]')
+  await input(field, 'search match')
+  await act(async () => field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  assert.deepEqual(calls.at(-1), { op: 'repos', query: 'search match', page: 1 })
+  assert.match(get('.bgh-repo-home').textContent, /octo-lab\/search-match/u)
+  assert.doesNotMatch(get('.bgh-repo-home').textContent, /lin\/alpha/u)
+  const beforeRefresh = calls.filter(call => call.op === 'repos').length
+  await click('刷新')
+  assert.equal(calls.filter(call => call.op === 'repos').length, beforeRefresh + 1)
+  assert.deepEqual(calls.at(-1), { op: 'repos', query: '', page: 1 })
+})
+
 test('jumping to the final discussion page fetches no intermediate pages and updates the handoff excerpts', async t => {
   const { calls, get, click, host } = await mount(t, {
     detail: { ...issue, comments: 812 },

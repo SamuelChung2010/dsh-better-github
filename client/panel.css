@@ -313,6 +313,19 @@
   text-align: center;
 }
 .bgh-empty p, .bgh-connect p { margin: 0; color: var(--dsw-alias-label-secondary); }
+.bgh-repo-home {
+  width: min(100%, 760px);
+  margin-top: 32px;
+  align-items: stretch;
+  text-align: left;
+}
+.bgh-empty-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
 .bgh-connect { align-items: stretch; text-align: left; width: min(100%, 460px); }
 .bgh-connect .bgh-actions { justify-content: space-between; }
 .bgh-link { color: var(--dsw-alias-state-business-primary); text-decoration: none; display: inline-flex; }
