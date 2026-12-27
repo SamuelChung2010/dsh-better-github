@@ -25,6 +25,34 @@ test('tree lists folders first and keeps symlinks and submodules inert', async (
   assert.deepEqual((await read('tree', { sha, tree })).entries.map(e => e.kind), ['folder', 'symlink', 'file', 'submodule'])
 })
 
+test('image lookup uses only a pinned repo expression, then a size-checked blob', async () => {
+  const request = { op: 'image', repo, sha, path: 'docs/演示 1.gif' }
+  for (const path of ['', '/x', 'a//b', 'a/../b', './a', 'a\\b', 'a\0b', 'https://example.org', 'file:x', 'a'.repeat(2049)]) {
+    await assert.rejects(readGitHub({ ...request, path }, {}, {}), { code: 'validation' })
+  }
+  await assert.rejects(readGitHub({ ...request, sha: 'main' }, {}, {}), { code: 'validation' })
+  const lookup = (buffer, overrides = {}) => readGitHub(request, {}, {
+    graphql: async (_, variables) => {
+      assert.deepEqual(variables, { owner: 'sample', name: 'widgets', expression: sha + ':' + request.path })
+      return { repository: { object: { oid: sha, byteSize: buffer.length, ...overrides } } }
+    },
+    api: async path => {
+      assert.equal(path, 'repos/' + repo + '/git/blobs/' + sha)
+      return { ...data(buffer), download_url: 'hidden' }
+    },
+  })
+  for (const [header, type] of [['GIF87a', 'gif'], ['GIF89a', 'gif'], ['\x89PNG\r\n\x1a\n', 'png'],
+    ['\xff\xd8\xff', 'jpeg'], ['RIFF1234WEBP', 'webp'], ['<?xml version="1.0"?><svg width="1"></svg>', 'svg+xml']]) {
+    const buffer = Buffer.from(header, 'latin1')
+    assert.deepEqual(await lookup(buffer), { mime: 'image/' + type, data: buffer.toString('base64') })
+  }
+  assert.equal(await lookup(Buffer.from('GIF89a'), { byteSize: 12 * 1024 * 1024 + 1 }), null)
+  assert.equal(await lookup(Buffer.from('GIF89a'), { oid: '../x' }), null)
+  assert.equal(await lookup(Buffer.from('<html><script>alert()</script></html>')), null)
+  await assert.rejects(lookup(Buffer.from('GIF89a'), { byteSize: 42 }), { code: 'gh-bad-json' })
+  assert.equal((await read('readme', { ...data('a'), name: 'README.md', type: 'file', path: 'docs/README.md' })).path, 'docs/README.md')
+})
+
 test('blob decoding caps output, redacts embedded credentials, omits binary and unsigned fields', async () => {
   const result = await read('blob', { ...data('ghp_abcdefghijk ' + 'x'.repeat(50000)), url: 'private' })
   assert.equal(result.content.length, 40000)

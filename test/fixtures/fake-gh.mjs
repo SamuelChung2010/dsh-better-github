@@ -126,9 +126,37 @@ function connection(rows, { limit, after }) {
   return { nodes, pageInfo: { hasNextPage: end < rows.length, endCursor } }
 }
 
+// Four-frame progress bar, with a two-color palette and a clear code per pixel.
+function demoGif() {
+  const width = 224, height = 12
+  const gif = [...Buffer.from('GIF89a'), width, 0, height, 0, 128, 0, 0, 224, 231, 240, 40, 139, 110,
+    33, 255, 11, ...Buffer.from('NETSCAPE2.0'), 3, 1, 0, 0, 0]
+  for (let frame = 1; frame <= 4; frame++) {
+    gif.push(33, 249, 4, 0, 30, 0, 0, 0, 44, 0, 0, 0, 0, width, 0, height, 0, 0, 2)
+    const bytes = []
+    let bits = 0, n = 0
+    for (let i = 0; i < width * height; i++) {
+      bits |= (i % width < frame * 56 ? 12 : 4) << n
+      n += 6
+      if (n >= 8) { bytes.push(bits & 255); bits >>= 8; n -= 8 }
+    }
+    bytes.push(5)
+    for (let i = 0; i < bytes.length; i += 255) {
+      const block = bytes.slice(i, i + 255)
+      gif.push(block.length, ...block)
+    }
+    gif.push(0)
+  }
+  return Buffer.from([...gif, 59])
+}
+
 function graphql(state, request) {
   if (!request.query?.startsWith('query(') && !request.query?.startsWith('mutation(')) unsupported()
   const { q, owner, name, number, id } = request.variables
+  if (request.query.includes('object(expression:')) {
+    if (owner !== 'octo-lab' || name !== 'harbor' || !/^[ab]{40}:assets\/demo\.gif$/u.test(request.variables.expression)) unsupported()
+    return { data: { repository: { object: { oid: '7'.repeat(40), byteSize: demoGif().length } } } }
+  }
   if (request.query.includes('viewerHasStarred')) {
     const data = { viewer: { login: state.login } }
     for (let i = 0; i < 25; i++) {
@@ -247,6 +275,7 @@ function read(state, path, params) {
     } }]
   }
   const readme = '# Harbor\n\nA workspace for local development sessions. Browse recent projects, keep notes and resume where you left off.\n\n## Quick start\n\nOpen the workspace and select a session. Press **Ctrl + K** to search.\n'
+    + '\n![Sync progress](./assets/demo.gif)\n\n<img src="https://images.example.invalid/status.svg" alt="Build status">\n'
   const blob = (sha, raw) => ({ sha, type: 'file', size: Buffer.byteLength(raw), encoding: 'base64', content: Buffer.from(raw).toString('base64') })
   if (path === 'repos/octo-lab/harbor/readme') return { ...blob('1'.repeat(40), readme), name: 'README.md' }
   if (path.startsWith('repos/octo-lab/harbor/git/trees/')) {
@@ -262,6 +291,7 @@ function read(state, path, params) {
   }
   if (path.startsWith('repos/octo-lab/harbor/git/blobs/')) {
     const sha = path.split('/').at(-1)
+    if (sha === '7'.repeat(40)) return blob(sha, demoGif())
     return blob(sha, sha.startsWith('1') ? readme : sha.startsWith('2') ? 'export const project = "Harbor"\n'
       : sha.startsWith('3') ? '# Guide\n\nChoose a session.' : 'Example file')
   }

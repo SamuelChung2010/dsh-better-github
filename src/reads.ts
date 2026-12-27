@@ -3,12 +3,13 @@ import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js'
 import type { Check, ListQuery, Page, ReadParams, ReadRequest, ReadResults, Target } from './contracts.js'
 import { githubHost } from './config.js'
 import { isBranch } from './git.js'
-import { readSource } from './source.js'
+import { imagePath, readImage, readSource } from './source.js'
 import { GhError, ghApi, ghGraphql, ghFailure, isRepository, redact, runGh, type GhOptions, type GhResult } from './gh.js'
 import { change, check, commit, isSha, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js'
 
 const TARGET = ['repo', 'kind', 'number']
 const FIELDS: Record<keyof ReadParams, string[]> = {
+  image: ['repo', 'sha', 'path'],
   source: ['repo', 'branch'], tree: ['repo', 'sha'], blob: ['repo', 'sha'], readme: ['repo', 'sha'],
   workflows: ['repo', 'page'], runs: ['repo', 'workflow', 'page'], jobs: ['repo', 'run', 'page'], log: ['repo', 'job'],
   branches: ['repo', 'page'], history: ['repo', 'sha', 'page'],
@@ -53,6 +54,7 @@ function validate(req: ReadRequest) {
   }
   const id = req.op === 'runs' ? req.workflow : req.op === 'jobs' ? req.run : req.op === 'log' ? req.job : 1
   if (!Number.isSafeInteger(id) || id < 1) invalid()
+  if (req.op === 'image' && (!isSha(req.sha) || !imagePath(req.path))) invalid()
   if (req.op === 'history' && req.sha !== null && !isSha(req.sha)) invalid()
   if (req.op === 'source' && req.branch !== null && (typeof req.branch !== 'string' || !isBranch(req.branch))) invalid()
   if ((req.op === 'tree' || req.op === 'blob' || req.op === 'readme') && !isSha(req.sha)) invalid()
@@ -168,6 +170,7 @@ export async function readGitHub(
   }
   const repoPath = 'repos/' + request.repo
   switch (request.op) {
+    case 'image': return readImage(request, opts, cli)
     case 'source': case 'tree': case 'blob': case 'readme':
       return readSource(request, get, opts.maxReadChars)
     case 'workflows': case 'runs': case 'jobs': {

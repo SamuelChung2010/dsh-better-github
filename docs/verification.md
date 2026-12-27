@@ -1,3 +1,11 @@
+# 未发布 · README 图片与动画
+
+Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、237 项单元测试和 20 项 E2E 均通过。Web 实机 `sourceBrowser`、`browse` 均通过，两个场景均为零模拟写入。与官方自动化任务页对照，标题位置、字号、行高一致。
+
+在[README 预览](screenshots/readme-media.png)中，四帧 GIF 解码成功，不同时刻的图片像素截图有变化，点击放大和 Esc 关闭通过。外部图片在点击前没有请求，点击后仅请求一次，未发送 Referer 或 Authorization。测试浏览器在本地拦截该请求并返回 SVG。切换源码、目录和分支通过。
+
+未使用真实 GitHub 凭据、私有仓库或实际外部图床。未在旧宿主、Desktop Host 或发布包复测本轮变更。
+
 # 未发布 · 只读代码页
 
 Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、235 项单元测试和 20 项 E2E 均通过。Web 实机 sourceBrowser、browse、emptyWorkspace、repositoryActions 通过。新场景验证[目录与 README](screenshots/repository-code.png)、Markdown 与源码切换、[文件预览](screenshots/repository-file.png)、路径返回、[窄窗分支切换](screenshots/repository-code-compact.png)，模拟写入为零。与官方自动化任务页对照，标题位置、字号、行高一致。

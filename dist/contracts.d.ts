@@ -158,6 +158,7 @@ export interface SourceFile {
     content: string | null;
     truncated: boolean;
     name?: string;
+    path?: string;
 }
 export interface ReadParams {
     source: {
@@ -171,6 +172,11 @@ export interface ReadParams {
     blob: {
         repo: string;
         sha: string;
+    };
+    image: {
+        repo: string;
+        sha: string;
+        path: string;
     };
     readme: {
         repo: string;
@@ -259,6 +265,10 @@ export interface ReadResults {
         truncated: boolean;
     };
     blob: SourceFile;
+    image: {
+        mime: string;
+        data: string;
+    } | null;
     readme: SourceFile | null;
     branches: Page<{
         name: string;

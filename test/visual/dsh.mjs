@@ -114,6 +114,11 @@ async function issues() {
 
 async function sourceBrowser() {
   await open()
+  const external = []
+  await page.route('https://images.example.invalid/**', route => {
+    external.push(route.request().headers())
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="24"><text y="16">Build OK</text></svg>' })
+  })
   await launch()
   const code = panel().locator('.bgh-source')
   await code.locator('.bgh-markdown').waitFor()
@@ -121,6 +126,30 @@ async function sourceBrowser() {
   assert.equal(await panel().locator('.bgh-list').count(), 0)
   await fits()
   await capture('repository-code')
+  const gif = code.getByRole('img', { name: 'Sync progress' })
+  await code.locator('.bgh-picture').first().scrollIntoViewIfNeeded()
+  await gif.waitFor({ timeout: 15000 })
+  await gif.evaluate(el => el.decode())
+  assert.equal(await gif.evaluate(el => el.naturalWidth), 224)
+  await fits()
+  await capture('readme-media')
+  const frame = await gif.screenshot()
+  let changed = false
+  for (let i = 0; i < 6 && !changed; i++) {
+    await page.waitForTimeout(160)
+    changed = !frame.equals(await gif.screenshot())
+  }
+  assert.ok(changed, 'animated GIF should advance frames')
+  await gif.click()
+  await dialog().getByRole('img', { name: 'Sync progress' }).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog().waitFor({ state: 'hidden' })
+  assert.equal(external.length, 0)
+  await button(/加载外部图片.*images\.example\.invalid/u, code).click()
+  await code.getByRole('img', { name: 'Build status' }).evaluate(el => el.decode())
+  assert.equal(external.length, 1)
+  assert.equal(external[0].referer, undefined)
+  assert.equal(external[0].authorization, undefined)
   await button('查看源码', code).click()
   await text(/# Harbor/u, code.locator('pre')).waitFor()
   await button('预览', code).click()

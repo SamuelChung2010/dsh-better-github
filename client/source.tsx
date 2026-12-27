@@ -3,7 +3,8 @@ import { Button, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconFo
 import type { ReadResults, SourceEntry, SourceFile } from '../src/contracts'
 import type { PanelContext } from './panel'
 import { usePages, useRead } from './data'
-import { Copy, Dropdown, Link, Loading, Markdown, Notice, Search, timeText, useT } from './ui'
+import { Copy, Dropdown, Link, Loading, Notice, Search, timeText, useT } from './ui'
+import { IllustratedMarkdown, type Location } from './pictures'
 
 interface Props { repo: string; ctx: PanelContext }
 type Head = NonNullable<ReadResults['source']['head']>
@@ -47,6 +48,7 @@ function Checkout({ repo, ctx, head, remote }: Props & { head: Head; remote: str
   const t = useT()
   const [parts, visit] = React.useState<SourceEntry[]>([])
   const last = parts.at(-1)
+  const location = { repo, login: ctx.login, sha: head.sha, path: parts.map(p => p.name).join('/') }
   const file = last && last.kind !== 'folder' ? last : undefined
   const base = remote + '/blob/' + head.sha + '/'
   const parent = () => visit(parts.slice(0, -1))
@@ -57,18 +59,19 @@ function Checkout({ repo, ctx, head, remote }: Props & { head: Head; remote: str
         <span>/</span>{i === parts.length - 1 ? <strong><bdi>{entry.name}</bdi></strong>
           : <Button size="sm" onClick={() => visit(parts.slice(0, i + 1))}><bdi>{entry.name}</bdi></Button>}
       </React.Fragment>)}
-      <Copy compact label={t('copyPath')} text={parts.map(p => p.name).join('/')} />
+      <Copy compact label={t('copyPath')} text={location.path} />
     </nav>}
     {file ? <>
       <div className="bgh-inline"><Button size="sm" onClick={parent}>← {t('parentDirectory')}</Button>
         <Link href={base + pathOf(parts)}>{t('viewWeb')}</Link></div>
-      <Blob key={file.sha} repo={repo} ctx={ctx} entry={file} />
+      <Blob key={file.sha} location={location} revision={ctx.revision} entry={file} />
     </> : <Directory key={last?.sha ?? head.tree} repo={repo} ctx={ctx} head={head} remote={remote}
-      directory={last} parent={parent} enter={entry => visit([...parts, entry])} />}
+      location={location} directory={last} parent={parent} enter={entry => visit([...parts, entry])} />}
   </>
 }
 
-function Directory({ repo, ctx, directory, parent, enter, head, remote }: Props & {
+function Directory({ repo, ctx, directory, parent, enter, head, remote, location }: Props & {
+  location: Location
   head: Head; remote: string; directory?: SourceEntry; parent(): void; enter(entry: SourceEntry): void
 }) {
   const t = useT()
@@ -105,21 +108,23 @@ function Directory({ repo, ctx, directory, parent, enter, head, remote }: Props 
       </>}
     </section>
     {readme.error ? <Notice error={readme.error} retry={readme.retry} /> :
-      readme.value ? <Document file={readme.value} name={readme.value.name ?? 'README'} /> :
-      (directory || readme.value === null) && doc ? <Blob repo={repo} ctx={ctx} entry={doc} /> : null}
+      readme.value ? <Document file={readme.value} name={readme.value.name ?? 'README'}
+        location={{ ...location, path: readme.value.path ?? readme.value.name ?? 'README' }} /> :
+      (directory || readme.value === null) && doc ? <Blob revision={ctx.revision} entry={doc}
+        location={{ ...location, path: [location.path, doc.name].filter(Boolean).join('/') }} /> : null}
   </>
 }
 
-function Blob({ repo, ctx, entry }: Props & { entry: SourceEntry }) {
+function Blob({ location, revision, entry }: { location: Location; revision: number; entry: SourceEntry }) {
   const t = useT()
   const available = entry.kind === 'file' && (entry.size ?? 0) <= 1048576
-  const data = useRead<'blob'>(ctx.login, available ? { op: 'blob', repo, sha: entry.sha } : null, ctx.revision)
+  const data = useRead<'blob'>(location.login, available ? { op: 'blob', repo: location.repo, sha: entry.sha } : null, revision)
   if (!available) return <p className="bgh-message">{t('noFilePreview')}</p>
   if (data.error) return <Notice error={data.error} retry={data.retry} />
-  return data.value ? <Document file={data.value} name={entry.name} /> : <Loading />
+  return data.value ? <Document file={data.value} name={entry.name} location={location} /> : <Loading />
 }
 
-function Document({ file, name }: { file: SourceFile; name: string }) {
+function Document({ file, name, location }: { file: SourceFile; name: string; location: Location }) {
   const t = useT()
   const markdown = /(?:\.(?:md|mdx|markdown)|^README)$/iu.test(name)
   const [raw, toggle] = React.useState(false)
@@ -134,6 +139,7 @@ function Document({ file, name }: { file: SourceFile; name: string }) {
     {file.truncated && <p className="bgh-secondary">{t('cut')}</p>}
     {file.content === null ? <p className="bgh-message">{t('noFilePreview')}</p> :
       !file.content ? <p className="bgh-message">{t('emptyFile')}</p> :
-      markdown && !raw ? <Markdown text={file.content} /> : <pre className="bgh-source-text"><code>{file.content}</code></pre>}
+      markdown && !raw ? <IllustratedMarkdown text={file.content} location={location} />
+        : <pre className="bgh-source-text"><code>{file.content}</code></pre>}
   </article>
 }

@@ -368,6 +368,21 @@
 .bgh-note .bgh-icon { margin-left: auto; }
 .bgh-note > code { display: block; margin-bottom: 8px; }
 .bgh-markdown { min-width: 0; overflow-wrap: anywhere; }
+.bgh-picture {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 8px 8px 0;
+  max-width: calc(100% - 8px);
+  vertical-align: middle;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.bgh-picture button { min-width: 0; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.bgh-picture .bgh-zoom { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.bgh-zoom img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; }
+.bgh-dialog.bgh-lightbox[role='dialog'] { width: min(1200px, 96vw); }
+.bgh-lightbox img { display: block; width: 100%; max-height: 78vh; object-fit: contain; }
 .bgh-source { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .bgh-source > p { margin: 0; overflow-wrap: anywhere; }
 .bgh-source .bgh-dropdown { max-width: 100%; gap: 6px; background: var(--dsw-alias-interactive-bg-hover); }

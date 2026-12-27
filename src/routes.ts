@@ -186,7 +186,7 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
         return marks.access(config.host, login, data.repo, data.number, data.sha, signal)
       case 'repos': case 'repository': case 'releases': case 'list': case 'detail': case 'notes':
       case 'workflows': case 'runs': case 'jobs': case 'log':
-      case 'history': case 'branches': case 'source': case 'tree': case 'blob': case 'readme':
+      case 'history': case 'branches': case 'source': case 'tree': case 'blob': case 'readme': case 'image':
       case 'commits': case 'compare':
       case 'threads': case 'files': case 'checks': case 'labels': case 'assignees':
         return readGitHub(data, { ...options, login, maxReadChars: config.maxReadChars })

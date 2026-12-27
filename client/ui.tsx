@@ -188,7 +188,7 @@ function safeBlocks(source: string): string[] {
   return blocks
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string | (string | React.ReactElement)[] }) {
   const t = useT()
   const labels = {
     code: {
@@ -199,7 +199,9 @@ export function Markdown({ text }: { text: string }) {
   }
   return <div className="bgh-markdown" onClickCapture={restrictNavigation}
     onAuxClickCapture={restrictNavigation} onContextMenuCapture={restrictNavigation} onDragStartCapture={restrictNavigation}>
-    {safeBlocks(text).map((block, i) => <MarkdownText key={i} omitHtml labels={labels} text={block} />)}
+    {(typeof text === 'string' ? [text] : text).map((part, index) => typeof part === 'string'
+      ? safeBlocks(part).map((block, i) => <MarkdownText key={index + '-' + i} omitHtml labels={labels} text={block} />)
+      : part)}
   </div>
 }
 

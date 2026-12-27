@@ -199,6 +199,7 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
             case 'tree':
             case 'blob':
             case 'readme':
+            case 'image':
             case 'commits':
             case 'compare':
             case 'threads':

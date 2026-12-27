@@ -465,6 +465,33 @@ test('conflicting edits can be copied before refreshing and cannot silently repl
   assert.equal(calls.filter(x => x.op === 'detail').length, 2)
 })
 
+test('README previews resolve relative images against the document, keep code inert and ask for external images', async t => {
+  const sha = 'a'.repeat(40)
+  const content = [
+    '![demo](../assets/play%20now.gif?raw=1)', '<img src="./banner.svg" onerror="alert(1)">',
+    '[![badge][b]](https://example.org/build)', '[b]: https://img.example.org/badge',
+    '![escape](../../demo.gif)', '![encoded](%2E%2E/%2E%2E/demo.gif)', '![bad](//untrusted.example)',
+    '![auth](https://user:password@example.org/x)', '![bad](data:image/gif;base64,AAAA)',
+    '~~~md', '![code](x.gif)', '~~~', '\x60![inline](y.gif)\x60', '![third](/top.png)',
+  ].join('\n\n')
+  const { get, document, calls, click } = await mount(t, {
+    source: { branch: 'main', head: { sha, tree: sha } }, branches: { items: [] }, tree: { entries: [] },
+    readme: { name: 'README.md', path: 'docs/README.md', content },
+    image: () => ({ mime: 'image/gif', data: 'R0lGODlh' }),
+  })
+  assert.deepEqual(calls.filter(c => c.op === 'image'), ['assets/play now.gif', 'docs/banner.svg', 'top.png']
+    .map(path => ({ op: 'image', repo, sha, path })))
+  assert.equal(document.querySelectorAll('.bgh-picture').length, 4)
+  assert.equal(get('.bgh-picture img').src, 'data:image/gif;base64,R0lGODlh')
+  assert.equal(get('.bgh-picture img[onerror]'), null)
+  assert.equal(get('.bgh-picture img[src^="https"]'), null)
+  assert.equal(get('.bgh-picture a').href, 'https://example.org/build')
+  await click('加载外部图片 · img.example.org · badge')
+  assert.equal(get('.bgh-picture img[src^="https"]').getAttribute('referrerpolicy'), 'no-referrer')
+  await click('查看源码')
+  assert.equal(get('.bgh-picture'), null)
+})
+
 test('external markdown cannot load images or activate embedded credentials and arbitrary protocols', async t => {
   const code = 'if (![a,b].includes(x)) break'
   const body = ['!![img](https://external.example/image)', '```ts', code, '```',

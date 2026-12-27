@@ -122,11 +122,13 @@ export interface SourceFile {
   content: string | null
   truncated: boolean
   name?: string
+  path?: string
 }
 export interface ReadParams {
   source: { repo: string; branch: string | null }
   tree: { repo: string; sha: string }
   blob: { repo: string; sha: string }
+  image: { repo: string; sha: string; path: string }
   readme: { repo: string; sha: string }
   branches: { repo: string; page: number }
   history: { repo: string; sha: string | null; page: number }
@@ -152,6 +154,7 @@ export interface ReadResults {
   source: { branch: string; description: string; head: (Commit & { tree: string }) | null }
   tree: { entries: SourceEntry[]; truncated: boolean }
   blob: SourceFile
+  image: { mime: string; data: string } | null
   readme: SourceFile | null
   branches: Page<{ name: string; sha: string }>
   history: Page<Commit>
