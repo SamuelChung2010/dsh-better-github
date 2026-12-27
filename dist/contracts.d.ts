@@ -148,7 +148,34 @@ export interface Job {
         end: string;
     }[];
 }
+export interface SourceEntry {
+    name: string;
+    sha: string;
+    kind: 'folder' | 'file' | 'symlink' | 'submodule';
+    size?: number;
+}
+export interface SourceFile {
+    content: string | null;
+    truncated: boolean;
+    name?: string;
+}
 export interface ReadParams {
+    source: {
+        repo: string;
+        branch: string | null;
+    };
+    tree: {
+        repo: string;
+        sha: string;
+    };
+    blob: {
+        repo: string;
+        sha: string;
+    };
+    readme: {
+        repo: string;
+        sha: string;
+    };
     branches: {
         repo: string;
         page: number;
@@ -220,6 +247,19 @@ export interface ReadParams {
     };
 }
 export interface ReadResults {
+    source: {
+        branch: string;
+        description: string;
+        head: (Commit & {
+            tree: string;
+        }) | null;
+    };
+    tree: {
+        entries: SourceEntry[];
+        truncated: boolean;
+    };
+    blob: SourceFile;
+    readme: SourceFile | null;
     branches: Page<{
         name: string;
         sha: string;

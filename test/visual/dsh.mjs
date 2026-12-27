@@ -15,7 +15,7 @@ const prTitle = '为会话侧栏添加快捷搜索'
 const execute = promisify(execFile)
 const output = resolve(root, process.env.BGH_DSH_CLI ? '.dsh-test/screenshots-cli' : '.dsh-test/screenshots')
 const selected = process.argv.slice(2)
-const scenarios = { history, actions, releases, browse, writes: editAndPublish, appearance, states, emptyWorkspace, recovery, importIssue, session, approvals, performance: performanceChecks, repositoryActions, lifecycle }
+const scenarios = { sourceBrowser, history, actions, releases, browse, writes: editAndPublish, appearance, states, emptyWorkspace, recovery, importIssue, session, approvals, performance: performanceChecks, repositoryActions, lifecycle }
 for (const name of selected) assert.ok(Object.hasOwn(scenarios, name), 'Unknown visual scenario ' + name)
 const include = name => !selected.length || selected.includes(name)
 const model = include('importIssue') || include('session') || include('approvals') ? await createModel() : undefined
@@ -108,9 +108,43 @@ async function dimensions(node) {
   })
 }
 
+async function issues() {
+  await button(/^(Issue|Issues)$/u, panel().locator('.bgh-tabs')).click()
+}
+
+async function sourceBrowser() {
+  await open()
+  await launch()
+  const code = panel().locator('.bgh-source')
+  await code.locator('.bgh-markdown').waitFor()
+  await text('src', code).waitFor()
+  assert.equal(await panel().locator('.bgh-list').count(), 0)
+  await fits()
+  await capture('repository-code')
+  await button('查看源码', code).click()
+  await text(/# Harbor/u, code.locator('pre')).waitFor()
+  await button('预览', code).click()
+  await text('src', code).click()
+  await text('index.ts', code).click()
+  await code.locator('pre').waitFor()
+  assert.match(await code.locator('pre').innerText(), /export const project/u)
+  await fits()
+  await capture('repository-file')
+  await button(/上级目录/u, code).click()
+  await button('上级目录', code).click()
+  await button('浏览分支 · main').click()
+  await choose('feat/session-search')
+  await text('search.ts', code).waitFor()
+  await page.setViewportSize({ width: 784, height: 728 })
+  await fits()
+  await capture('repository-code-compact')
+  assert.equal(await writes(), 0)
+}
+
 async function history() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('提交').click()
   await text('Improve keyboard navigation').waitFor()
@@ -128,6 +162,7 @@ async function history() {
 async function actions() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('Actions').click()
   await button(/ci.yml/u).click()
@@ -150,6 +185,7 @@ async function actions() {
 async function releases() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('Release').click()
   const row = button(/修复键盘导航与窗口焦点/u)
@@ -219,6 +255,7 @@ async function browse() {
     } finally { gate.resolve() }
   }
   await holdPanel(launch, 'main-loading')
+  await issues()
   await item(128).waitFor()
   assert.equal(await panel().locator('.bgh-loading-main').count(), 0)
   const actual = await dimensions(panel().getByRole('heading', { name: 'GitHub' }))
@@ -240,12 +277,14 @@ async function browse() {
   await capture('repositories')
   await field(/搜索仓库/u).fill('octo-lab/keel')
   await field(/搜索仓库/u).press('Enter')
+  await issues()
   await text('暂无 Open 状态的 Issue').waitFor()
   await button('查看全部').click()
   await text('暂无 Issue').waitFor()
   await button(/切换仓库 · octo-lab\/keel/u).click()
   await text('最近访问').first().waitFor()
   await text('当前工作区').click()
+  await issues()
   await item(128).click()
   await text(/侧栏的交互已提交/u).waitFor()
   await capture('issue')
@@ -330,6 +369,7 @@ async function browse() {
 async function editAndPublish() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('新建 Issue').click()
   const title = '切换工作区后恢复键盘焦点'
@@ -422,6 +462,7 @@ async function editAndPublish() {
 async function appearance() {
   await open({ locale: 'en-US', colorScheme: 'dark', deviceScaleFactor: 1.25, viewport: { width: 1220, height: 840 } })
   await launch()
+  await issues()
   await item(128).waitFor()
   await capture('dark-issues')
   await button('New issue').waitFor()
@@ -478,6 +519,7 @@ async function appearance() {
 async function states() {
   await open({ deviceScaleFactor: 1.5, viewport: { width: 1040, height: 720 } })
   await launch()
+  await issues()
   await item(128).waitFor()
   const refresh = async mode => {
     await h.fake.reset(mode)
@@ -496,13 +538,16 @@ async function states() {
   await button('重试', panel()).click()
   await text(/没有访问权限/u).waitFor()
   await refresh('empty')
+  await issues()
   await text('暂无 Open 状态的 Issue').waitFor()
   await capture('empty')
   await refresh('switched')
   await button(/GitHub 账号 · mira/u).waitFor()
+  await issues()
   await item(128).waitFor()
   await refresh('large')
   await button(/GitHub 账号 · lin/u).waitFor()
+  await issues()
   await text(/GitHub 仅返回了部分结果/u).waitFor()
   const list = page.locator('.bgh-list .bgh-row')
   assert.equal(await list.count(), 25)
@@ -544,6 +589,7 @@ async function states() {
 async function emptyWorkspace() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   const git = (...args) => execute('git', args, { cwd: h.cwd, windowsHide: true, timeout: 15000 })
   const { stdout: origin } = await git('remote', 'get-url', 'origin')
@@ -567,6 +613,7 @@ async function emptyWorkspace() {
     await capture('empty-workspace-search')
     await welcome.locator('.bgh-repos .bgh-row').filter({ hasText: 'octo-lab/harbor' }).click()
     await button('切换仓库 · octo-lab/harbor').waitFor()
+    await issues()
     await item(128).waitFor()
     await fits()
     assert.equal(await writes(), 0)
@@ -578,6 +625,7 @@ async function emptyWorkspace() {
 async function repositoryActions() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   const repo = 'octo-lab/harbor'
   const actions = (node = panel()) => button('仓库操作 · ' + repo, node)
@@ -657,6 +705,7 @@ async function repositoryActions() {
 async function recovery() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   // The CLI has been switched outside DSH since the panel loaded.
   await h.fake.reset('switched')
@@ -664,10 +713,12 @@ async function recovery() {
   await text(/登录账号已改变/u).waitFor()
   await button('重试', panel()).click()
   await button(/GitHub 账号 · mira/u).waitFor()
+  await issues()
   await item(128).waitFor()
   await h.fake.reset()
   await button('刷新', panel()).click()
   await button(/GitHub 账号 · lin/u).waitFor()
+  await issues()
   await item(128).waitFor()
   await button('新建 Issue').click()
   const code = 'if (![a, b].includes(x)) return'
@@ -844,6 +895,7 @@ async function importIssue() {
 async function session() {
   await open()
   await launch()
+  await issues()
   await item(128).click()
   await text(/侧栏的交互已提交/u).waitFor()
   const before = model.calls
@@ -884,6 +936,7 @@ async function approvals() {
   for (const approved of [false, true]) {
     await open()
     await launch()
+    await issues()
     await item(128).click()
     await text(/侧栏的交互已提交/u).waitFor()
     await button('交给智能体').click()
@@ -924,6 +977,7 @@ async function performanceChecks() {
   }
   async function cycle() {
     await launch()
+    await issues()
     await item(128).waitFor()
     await item(128).click()
     await text(/侧栏的交互已提交/u).waitFor()
@@ -986,6 +1040,7 @@ async function performanceChecks() {
 async function lifecycle() {
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('PR').click()
   await item(132).click()
@@ -1042,6 +1097,7 @@ async function lifecycle() {
   await toggle.and(page.locator('[aria-checked="true"]')).waitFor()
   console.log('  hot disable/enable verified')
   await launch()
+  await issues()
   await item(128).waitFor()
   await page.close()
   await h.stop()
@@ -1053,6 +1109,7 @@ async function lifecycle() {
   assert.equal(await text('导入 GitHub PR').count(), 1)
   await page.keyboard.press('Escape')
   await launch()
+  await issues()
   await item(128).waitFor()
   await button('PR').click()
   await item(132).click()
@@ -1091,6 +1148,7 @@ async function lifecycle() {
   url = await h.start()
   await open()
   await launch()
+  await issues()
   await item(128).waitFor()
   await text('只读', panel()).waitFor()
   assert.equal(await button('新建 Issue', panel()).count(), 0)

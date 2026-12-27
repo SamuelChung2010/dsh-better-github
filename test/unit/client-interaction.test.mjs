@@ -35,6 +35,9 @@ async function mount(t, responses = {}, configure, composer, clock = Date) {
   const host = loadClient({ ...env, Date: clock, fetch: async (path, options) => {
     const { login, data } = JSON.parse(options.body)
     if (data.op === 'repoStats' && !responses.repoStats) return { json: async () => ({ ok: true, value: [] }) }
+    if (data.op === 'source' && !responses.source) {
+      return { json: async () => ({ ok: true, value: { branch: 'main', description: '', head: null } }) }
+    }
     calls.push(data)
     signals.push(options.signal)
     try {
@@ -69,23 +72,32 @@ async function mount(t, responses = {}, configure, composer, clock = Date) {
     }
     if (failures[0]) throw failures[0]
   })
-  const render = () => act(async () => root.render(host.render(composer)))
+  // Issue-focused scenarios enter Issues explicitly from the new landing page.
+  const enterIssues = async () => {
+    if (responses.source || composer) return
+    const tabs = document.querySelector('.bgh-tabs')
+    if (tabs?.querySelector('[aria-pressed=true]')?.textContent !== '代码') return
+    const issues = [...tabs.querySelectorAll('button')].find(b => b.textContent === 'Issue')
+    if (issues) await act(async () => issues.click())
+  }
+  const render = async () => { await act(async () => root.render(host.render(composer))); await enterIssues() }
   await render()
   const get = selector => document.querySelector(selector)
   const control = name => [...document.querySelectorAll('button')].find(el =>
     !el.closest('[hidden]') && (el.getAttribute('aria-label') === name || el.textContent === name))
-  const click = name => act(async () => {
+  const click = async name => {
     const el = typeof name === 'string' ? control(name) : name
     assert.ok(el, 'Missing button ' + name)
-    el.click()
-  })
+    await act(async () => el.click())
+    await enterIssues()
+  }
   const input = (el, value) => act(async () => {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set
     setter.call(el, value)
     el.dispatchEvent(new window.Event('input', { bubbles: true }))
   })
   const leave = () => act(async () => root.render(null))
-  return { calls, signals, get, host, click, input, leave, unmount, render, control, document, window }
+  return { enterIssues, calls, signals, get, host, click, input, leave, unmount, render, control, document, window }
 }
 
 test('a warm return paints the previous list and discussion before status resolves without another content request', async t => {
@@ -127,7 +139,7 @@ test('late status changes and sign-out invalidate cached content even after retu
 
 test('a different workspace never paints the previous list during a pending identity lookup', async t => {
   let identity = status
-  const { host, calls, get, leave, render } = await mount(t, { status: () => identity })
+  const { host, calls, get, leave, render, enterIssues } = await mount(t, { status: () => identity })
   await leave()
   host.sessions({ a: { id: 'a', retainedBy: { mainView: 1 } } })
   const gate = Promise.withResolvers()
@@ -136,6 +148,7 @@ test('a different workspace never paints the previous list during a pending iden
   assert.equal(get('.bgh-row'), null)
   assert.equal(calls.at(-1).workspaceId, 'w1')
   await act(async () => gate.resolve(status))
+  await enterIssues()
   assert.equal(calls.filter(c => c.op === 'list').length, 2)
 })
 

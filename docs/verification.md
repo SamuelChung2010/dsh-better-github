@@ -1,3 +1,9 @@
+# 未发布 · 只读代码页
+
+Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、235 项单元测试和 20 项 E2E 均通过。Web 实机 sourceBrowser、browse、emptyWorkspace、repositoryActions 通过。新场景验证[目录与 README](screenshots/repository-code.png)、Markdown 与源码切换、[文件预览](screenshots/repository-file.png)、路径返回、[窄窗分支切换](screenshots/repository-code-compact.png)，模拟写入为零。与官方自动化任务页对照，标题位置、字号、行高一致。
+
+未在真实 GitHub、旧宿主或完整发布包上验收。未验证 DSH 内置浏览器的实际链接接管行为。仓库链接沿用宿主的打开方式。
+
 # 未发布 · 顶栏搜索、标星与新建仓库
 
 2026-12-27，Windows 11、DSH 0.4.0-rc.1，独立 Profile、Chromium 和 Fake gh。构建、类型检查、19 项 E2E 通过。与 Web 验收并行时模拟 CLI 并发评论用例失败一次，单独完整重跑 232 项单元测试全部通过，失败原因尚未确定。

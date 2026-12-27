@@ -8,5 +8,6 @@ type Reader = {
 /** All read operations use a single bounded page. Tests substitute a recording transport. */
 export declare function readGitHub(request: ReadRequest, opts: GhOptions & {
     login?: string;
+    maxReadChars?: number;
 }, cli?: Reader): Promise<ReadResults[keyof ReadResults]>;
 export {};

@@ -112,7 +112,22 @@ export interface Thread {
 export interface Workflow { id: number; name: string; state: string; path: string }
 export interface Run { id: number; name: string; branch: string; state: string; date: string }
 export interface Job { id: number; name: string; state: string; steps: { name: string; state: string; start: string; end: string }[] }
+export interface SourceEntry {
+  name: string
+  sha: string
+  kind: 'folder' | 'file' | 'symlink' | 'submodule'
+  size?: number
+}
+export interface SourceFile {
+  content: string | null
+  truncated: boolean
+  name?: string
+}
 export interface ReadParams {
+  source: { repo: string; branch: string | null }
+  tree: { repo: string; sha: string }
+  blob: { repo: string; sha: string }
+  readme: { repo: string; sha: string }
   branches: { repo: string; page: number }
   history: { repo: string; sha: string | null; page: number }
   workflows: { repo: string; page: number }
@@ -134,6 +149,10 @@ export interface ReadParams {
   assignees: { repo: string; page: number }
 }
 export interface ReadResults {
+  source: { branch: string; description: string; head: (Commit & { tree: string }) | null }
+  tree: { entries: SourceEntry[]; truncated: boolean }
+  blob: SourceFile
+  readme: SourceFile | null
   branches: Page<{ name: string; sha: string }>
   history: Page<Commit>
   workflows: Page<Workflow>

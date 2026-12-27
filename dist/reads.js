@@ -1,10 +1,13 @@
 /** The browser selects an operation and typed fields, never a CLI flag, host or endpoint. */
 import { NOTES_PER_PAGE, MAX_PANEL_PAGES as MAX_PAGES } from './contracts.js';
 import { githubHost } from './config.js';
+import { isBranch } from './git.js';
+import { readSource } from './source.js';
 import { GhError, ghApi, ghGraphql, ghFailure, isRepository, redact, runGh } from './gh.js';
 import { change, check, commit, isSha, count, detail, entry, label, login, malformed, note, release, repository, row, rows, text } from './projections.js';
 const TARGET = ['repo', 'kind', 'number'];
 const FIELDS = {
+    source: ['repo', 'branch'], tree: ['repo', 'sha'], blob: ['repo', 'sha'], readme: ['repo', 'sha'],
     workflows: ['repo', 'page'], runs: ['repo', 'workflow', 'page'], jobs: ['repo', 'run', 'page'], log: ['repo', 'job'],
     branches: ['repo', 'page'], history: ['repo', 'sha', 'page'],
     commits: [...TARGET, 'page'], compare: ['repo', 'base', 'head', 'page'],
@@ -57,6 +60,10 @@ function validate(req) {
     if (!Number.isSafeInteger(id) || id < 1)
         invalid();
     if (req.op === 'history' && req.sha !== null && !isSha(req.sha))
+        invalid();
+    if (req.op === 'source' && req.branch !== null && (typeof req.branch !== 'string' || !isBranch(req.branch)))
+        invalid();
+    if ((req.op === 'tree' || req.op === 'blob' || req.op === 'readme') && !isSha(req.sha))
         invalid();
     if (req.op === 'commits' && (req.kind !== 'pr' || req.page > 10))
         invalid();
@@ -173,6 +180,11 @@ export async function readGitHub(request, opts, cli = { graphql: ghGraphql, api:
     }
     const repoPath = 'repos/' + request.repo;
     switch (request.op) {
+        case 'source':
+        case 'tree':
+        case 'blob':
+        case 'readme':
+            return readSource(request, get, opts.maxReadChars);
         case 'workflows':
         case 'runs':
         case 'jobs': {

@@ -238,6 +238,33 @@ function read(state, path, params) {
     fail()
   }
   const commit = sha => ({ sha, commit: { message: 'Improve keyboard navigation' } })
+  if (path.endsWith('/commits') && params.get('per_page') === '1' && params.get('sha')?.startsWith('refs/heads/')) {
+    if (path !== 'repos/octo-lab/harbor/commits') fail(409, 'Git Repository is empty')
+    const main = params.get('sha') === 'refs/heads/main'
+    return [{ sha: (main ? 'a' : 'b').repeat(40), author: { login: 'lin' }, commit: {
+      message: main ? 'Improve keyboard navigation' : 'Add session search',
+      author: { date: now }, tree: { sha: (main ? 'c' : 'd').repeat(40) },
+    } }]
+  }
+  const readme = '# Harbor\n\nA workspace for local development sessions. Browse recent projects, keep notes and resume where you left off.\n\n## Quick start\n\nOpen the workspace and select a session. Press **Ctrl + K** to search.\n'
+  const blob = (sha, raw) => ({ sha, type: 'file', size: Buffer.byteLength(raw), encoding: 'base64', content: Buffer.from(raw).toString('base64') })
+  if (path === 'repos/octo-lab/harbor/readme') return { ...blob('1'.repeat(40), readme), name: 'README.md' }
+  if (path.startsWith('repos/octo-lab/harbor/git/trees/')) {
+    const sha = path.split('/').at(-1)
+    const dir = (path, id) => ({ type: 'tree', mode: '040000', path, sha: id.repeat(40) })
+    const file = (path, id, size) => ({ type: 'blob', mode: '100644', path, sha: id.repeat(40), size })
+    return { sha, truncated: false, tree: sha.startsWith('e') ? [file('index.ts', '2', 33)]
+      : sha.startsWith('f') ? [file('guide.md', '3', 55)] : [
+        dir('docs', 'f'), dir('src', 'e'), file('LICENSE', '4', 1065),
+        file('package.json', '5', 1240), file('README.md', '1', Buffer.byteLength(readme)),
+        ...(sha.startsWith('d') ? [file('search.ts', '6', 74)] : []),
+      ] }
+  }
+  if (path.startsWith('repos/octo-lab/harbor/git/blobs/')) {
+    const sha = path.split('/').at(-1)
+    return blob(sha, sha.startsWith('1') ? readme : sha.startsWith('2') ? 'export const project = "Harbor"\n'
+      : sha.startsWith('3') ? '# Guide\n\nChoose a session.' : 'Example file')
+  }
   if (path === 'repos/octo-lab/harbor/branches') return page([
     { name: 'main', commit: commit('a'.repeat(40)) },
     { name: 'feat/session-search', commit: commit('b'.repeat(40)) },
@@ -434,7 +461,7 @@ function handle(state, body) {
   if (path === 'user/repos' && method === 'POST') {
     const full_name = state.login + '/' + body.name
     if (state.projects[full_name]) fail(422, 'Name already taken')
-    const created = { id: state.nextId++, full_name, private: body.private, description: body.description, readme: body.auto_init }
+    const created = { id: state.nextId++, full_name, default_branch: 'main', private: body.private, description: body.description, readme: body.auto_init }
     state.repositories.push(created)
     state.projects[full_name] = { items: [], comments: {}, reviews: {}, inline: {}, files: {}, checks: {}, labels: [], assignees: [] }
     return metadata(created)

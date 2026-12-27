@@ -195,6 +195,10 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
             case 'log':
             case 'history':
             case 'branches':
+            case 'source':
+            case 'tree':
+            case 'blob':
+            case 'readme':
             case 'commits':
             case 'compare':
             case 'threads':
@@ -202,7 +206,7 @@ export function panelRoute({ config, marks, store, workspacePath, changes, onWri
             case 'checks':
             case 'labels':
             case 'assignees':
-                return readGitHub(data, { ...options, login });
+                return readGitHub(data, { ...options, login, maxReadChars: config.maxReadChars });
             default: return failure('validation');
         }
     }

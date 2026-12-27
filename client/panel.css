@@ -368,6 +368,39 @@
 .bgh-note .bgh-icon { margin-left: auto; }
 .bgh-note > code { display: block; margin-bottom: 8px; }
 .bgh-markdown { min-width: 0; overflow-wrap: anywhere; }
+.bgh-source { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.bgh-source > p { margin: 0; overflow-wrap: anywhere; }
+.bgh-source .bgh-dropdown { max-width: 100%; gap: 6px; background: var(--dsw-alias-interactive-bg-hover); }
+.bgh-source .bgh-dropdown bdi, .bgh-source-title bdi, .bgh-file bdi {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bgh-source-box {
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  min-width: 0; overflow: hidden;
+}
+.bgh-path, .bgh-source-title { display: flex; align-items: center; gap: 10px; }
+.bgh-path { flex-wrap: wrap; gap: 4px; overflow-wrap: anywhere; }
+.bgh-path button { max-width: 100%; white-space: normal; height: auto; }
+.bgh-source-title {
+  min-height: 44px; padding: 0 16px; font-size: 13px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.bgh-source-title > strong { display: flex; min-width: 0; overflow-wrap: anywhere; }
+.bgh-source-title > bdi { flex: 1; }
+.bgh-source-title > .bgh-actions { margin-left: auto; flex: none; }
+.bgh-source-title time, .bgh-file > span:last-child { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.bgh-source-box .bgh-file {
+  display: flex; align-items: center; justify-content: flex-start; width: 100%; gap: 10px;
+  font-size: 14px; height: 36px; font-weight: 400; padding: 0 16px;
+  border-top: 1px solid var(--dsw-alias-border-l4); border-radius: 0;
+}
+.bgh-file > span:last-child { margin-left: auto; flex: none; }
+.bgh-file > svg { flex: none; color: var(--dsw-alias-label-secondary); }
+.bgh-file:hover bdi { text-decoration: underline; color: var(--dsw-alias-state-business-primary); }
+.bgh-source-box .bgh-markdown, .bgh-source-text { padding: clamp(14px, 3cqw, 30px); }
+.bgh-source-text { margin: 0; overflow: auto; font: 13px/1.65 ui-monospace, Consolas, monospace; tab-size: 4; }
+.bgh-source-box > .bgh-secondary { padding-inline: 16px; }
 .bgh-markdown > div { min-width: 0; max-width: 100%; overflow-x: auto; }
 .bgh-rule { margin: 24px 0 16px; height: 0.5px; background: var(--dsw-alias-border-l3); }
 .bgh-stack, .bgh-form, .bgh-field, .bgh-branches label {
