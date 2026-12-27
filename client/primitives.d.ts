@@ -50,6 +50,8 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const Menu: ComponentType<{
     open: boolean
     anchor: ReactNode
+    children?: ReactNode
+    maxVisibleRows?: number
     items?: readonly ({ id: string; label: ReactNode; icon?: ReactNode; disabled?: boolean; danger?: boolean } | { type: 'separator'; id: string })[]
     onSelect?(id: string): void
     selectedId?: string

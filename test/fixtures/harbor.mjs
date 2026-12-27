@@ -1,5 +1,5 @@
 /** A fictional development repository, with dates relative to the current test. */
-export const MODES = ['normal', 'empty', 'signed-out', 'expired', 'forbidden', 'network', 'large', 'large-diff', 'limited', 'switched']
+export const MODES = ['normal', 'empty', 'signed-out', 'expired', 'forbidden', 'network', 'large', 'large-diff', 'many-branches', 'limited', 'switched']
 const project = 'octo-lab/harbor'
 
 const searchIssue = [

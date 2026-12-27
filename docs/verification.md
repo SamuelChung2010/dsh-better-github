@@ -1,3 +1,11 @@
+# 未发布 · GitHub 附件与分支菜单
+
+Windows 11，DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、238 项单元测试及 20 项 E2E 均通过。通过 `BGH_ARCHIVE` 安装本地 0.5.0-preview.4 预览包，89 个文件均与预览版输入一致。Web 场景 `sourceBrowser`、`browse` 均通过，零模拟写入。与官方自动化任务页对照，标题位置、字号和行高一致。
+
+- 预览 README 时，浏览器自动请求无扩展名的模拟 GitHub 附件并成功解码 GIF。仓库内 GIF 通过画面变化检查。第三方图床只在点击后请求。两类 HTTPS 请求均在测试浏览器内拦截，未发送 Referer 或 Authorization。
+- [分支菜单](screenshots/branch-menu.png)不再有外置的「更多分支」。前 25 条中没有目标分支，滚动到末尾后菜单保持打开，第 26 条可见并能切换到对应文件树。
+- 未连接真实图床或 GitHub 附件服务。未复测旧宿主和 Desktop Host。
+
 # 未发布 · README 图片与动画
 
 Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、237 项单元测试和 20 项 E2E 均通过。Web 实机 `sourceBrowser`、`browse` 均通过，两个场景均为零模拟写入。与官方自动化任务页对照，标题位置、字号、行高一致。

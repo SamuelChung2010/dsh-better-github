@@ -113,7 +113,14 @@ async function issues() {
 }
 
 async function sourceBrowser() {
+  await h.fake.reset('many-branches')
   await open()
+  const hosted = []
+  await page.route('https://github.com/user-attachments/assets/**', route => {
+    hosted.push(route.request().headers())
+    // Synthetic GIF attachment. Never contact GitHub during host tests.
+    return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=', 'base64') })
+  })
   const external = []
   await page.route('https://images.example.invalid/**', route => {
     external.push(route.request().headers())
@@ -131,6 +138,10 @@ async function sourceBrowser() {
   await gif.waitFor({ timeout: 15000 })
   await gif.evaluate(el => el.decode())
   assert.equal(await gif.evaluate(el => el.naturalWidth), 224)
+  await code.getByRole('img', { name: 'Hosted demo' }).evaluate(el => el.decode())
+  assert.equal(hosted.length, 1)
+  assert.equal(hosted[0].referer, undefined)
+  assert.equal(hosted[0].authorization, undefined)
   await fits()
   await capture('readme-media')
   const frame = await gif.screenshot()
@@ -161,7 +172,15 @@ async function sourceBrowser() {
   await capture('repository-file')
   await button(/上级目录/u, code).click()
   await button('上级目录', code).click()
+  assert.equal(await button('更多分支', code).count(), 0)
   await button('浏览分支 · main').click()
+  const menu = page.getByRole('menu')
+  await text('fix/issue-123', menu).waitFor({ state: 'attached' })
+  assert.equal(await text('feat/session-search', menu).count(), 0)
+  await text('fix/issue-123', menu).scrollIntoViewIfNeeded()
+  await text('feat/session-search', menu).waitFor()
+  await text('feat/session-search', menu).scrollIntoViewIfNeeded()
+  await capture('branch-menu')
   await choose('feat/session-search')
   await text('search.ts', code).waitFor()
   await page.setViewportSize({ width: 784, height: 728 })

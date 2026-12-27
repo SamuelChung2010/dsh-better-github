@@ -492,6 +492,28 @@ test('README previews resolve relative images against the document, keep code in
   assert.equal(get('.bgh-picture'), null)
 })
 
+test('README auto-loads GitHub attachment IDs and image hosts without trusting lookalikes', async t => {
+  const sha = 'a'.repeat(40)
+  const id = '00000000-0000-4000-8000-000000000001'
+  const attachment = 'https://github.com/user-attachments/assets/' + id
+  const allowed = [attachment, 'https://raw.githubusercontent.com/example/project/main/demo.gif',
+    'https://user-images.githubusercontent.com/1/demo.gif', 'https://camo.githubusercontent.com/sample']
+  const manual = ['https://github.com/redirect?url=example', attachment + '/other', 'https://github.com/user-attachments/assets/unknown',
+    'https://raw.githubusercontent.com.example.org/test.gif', 'https://raw.githubusercontent.com:8080/test.gif',
+    'https://github.com.example.org/user-attachments/assets/' + id, 'https://images.example.org/demo.gif']
+  const content = [...allowed, ...manual].map((url, i) => i === 0
+    ? '<img width="800" height="360" alt="Hosted" src="' + url + '" />' : '![image](' + url + ')').join('\n\n')
+  const { document, calls } = await mount(t, {
+    source: { branch: 'main', head: { sha, tree: sha } }, branches: { items: [] }, tree: { entries: [] },
+    readme: { name: 'README.md', content },
+  })
+  const images = [...document.querySelectorAll('.bgh-picture img')]
+  assert.deepEqual(images.map(img => img.src), allowed)
+  assert.ok(images.every(img => img.getAttribute('referrerpolicy') === 'no-referrer'))
+  assert.equal(document.querySelectorAll('.bgh-picture button:not(.bgh-zoom)').length, manual.length)
+  assert.equal(calls.filter(c => c.op === 'image').length, 0)
+})
+
 test('external markdown cannot load images or activate embedded credentials and arbitrary protocols', async t => {
   const code = 'if (![a,b].includes(x)) break'
   const body = ['!![img](https://external.example/image)', '```ts', code, '```',

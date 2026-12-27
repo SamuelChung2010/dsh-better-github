@@ -112,19 +112,38 @@ export interface Choice<V extends string> {
   icon?: React.ReactNode
 }
 
-export function Dropdown<V extends string>({ label, value, items, select, trigger, className, disabled }: {
+export function Dropdown<V extends string>({ label, value, items, select, trigger, className, disabled, page }: {
   label: string; value?: V; items: readonly Choice<V>[]; select(id: V): void
   trigger?: React.ReactNode; className?: string; disabled?: boolean
+  page?: { more: boolean; loading: boolean; load(): void }
 }) {
+  const t = useT()
   const [open, setOpen] = React.useState(false)
+  const nearEnd = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    if (!open || !page?.more || !nearEnd.current || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      page.load()
+    })
+    observer.observe(nearEnd.current)
+    return () => observer.disconnect()
+  }, [open, page])
   const current = items.find(item => item.id === value)?.label
-  return <Menu open={open} onClose={() => setOpen(false)} items={items} selectedId={value} portal autoFocus align="end"
+  // Observe a real row inside the host's scrollable menu, including keyboard navigation.
+  const rows = open && page?.more ? items.map((item, i) => i === Math.max(0, items.length - 3)
+    ? { ...item, label: <span ref={nearEnd}>{item.label}</span> } : item) : items
+  return <Menu open={open} onClose={() => setOpen(false)} items={rows} selectedId={value} portal autoFocus align="end"
+    maxVisibleRows={page ? 10 : undefined}
     onSelect={id => { setOpen(false); select(id as V) }}
     anchor={<Button size="sm" className={className ?? 'bgh-dropdown'} disabled={disabled}
       aria-label={current ? label + ' · ' + current : label}
       aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
       {trigger ?? <>{current ?? label}<IconChevronDownOutlineRegular size={12} /></>}
-    </Button>} />
+    </Button>}>
+    {page?.loading && <div className="bgh-message" role="status">{t('loading')}</div>}
+  </Menu>
 }
 
 export function Dialog({ title, close, children, footer, warning, small }: {

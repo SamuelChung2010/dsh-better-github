@@ -5,6 +5,18 @@ export interface Picture {
   link?: string
 }
 
+const githubImageHosts = new Set([
+  'raw.githubusercontent.com', 'user-images.githubusercontent.com', 'private-user-images.githubusercontent.com',
+  'avatars.githubusercontent.com', 'camo.githubusercontent.com',
+])
+
+// GitHub's attachment URLs identify the media by UUID, without an extension.
+export function githubImage(url: URL) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false
+  return githubImageHosts.has(url.hostname) || (url.hostname === 'github.com'
+    && /^\/user-attachments\/assets\/[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/iu.test(url.pathname))
+}
+
 function external(raw: string) {
   if (!/^https:\/\/[^\s\\]+$/iu.test(raw) || raw.includes('[REDACTED]')) return
   try {

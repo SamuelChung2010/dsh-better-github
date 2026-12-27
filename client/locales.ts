@@ -185,7 +185,6 @@ const strings = {
   md: ['支持 Markdown', 'Markdown supported'],
   code: ['代码', 'Code'],
   sourceBranch: ['浏览分支', 'Browse branch'],
-  moreBranches: ['更多分支', 'More branches'],
   copyClone: ['复制克隆地址', 'Copy clone URL'],
   filePath: ['文件路径', 'File path'],
   parentDirectory: ['上级目录', 'Parent directory'],

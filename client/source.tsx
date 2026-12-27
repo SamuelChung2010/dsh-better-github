@@ -29,10 +29,9 @@ export function SourceBrowser({ repo, ctx }: Props) {
     {source.value?.description && <p className="bgh-secondary" dir="auto">{source.value.description}</p>}
     <div className="bgh-inline">
       <div className="bgh-actions">
-        <Dropdown label={t('sourceBranch')} value={selected ?? ''} disabled={!branches.items.length}
+        <Dropdown label={t('sourceBranch')} value={selected ?? ''} disabled={!branches.items.length} page={branches}
           items={options.map(id => ({ id, label: id }))} select={select}
           trigger={<><IconBranchOutlineRegular size={15} /><bdi>{selected ?? t('defaultRef')}</bdi><IconChevronDownOutlineRegular size={12} /></>} />
-        {branches.more && <Button size="sm" onClick={branches.load}>{t('moreBranches')}</Button>}
         {branch && <Button size="sm" onClick={() => select(null)}>{t('defaultRef')}</Button>}
       </div>
       <Copy label={t('copyClone')} text={remote + '.git'} />

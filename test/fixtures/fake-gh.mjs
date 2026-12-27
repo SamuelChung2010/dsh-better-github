@@ -276,6 +276,7 @@ function read(state, path, params) {
   }
   const readme = '# Harbor\n\nA workspace for local development sessions. Browse recent projects, keep notes and resume where you left off.\n\n## Quick start\n\nOpen the workspace and select a session. Press **Ctrl + K** to search.\n'
     + '\n![Sync progress](./assets/demo.gif)\n\n<img src="https://images.example.invalid/status.svg" alt="Build status">\n'
+    + (state.mode === 'many-branches' ? '\n<img width="800" height="360" alt="Hosted demo" src="https://github.com/user-attachments/assets/00000000-0000-4000-8000-000000000001" />\n' : '')
   const blob = (sha, raw) => ({ sha, type: 'file', size: Buffer.byteLength(raw), encoding: 'base64', content: Buffer.from(raw).toString('base64') })
   if (path === 'repos/octo-lab/harbor/readme') return { ...blob('1'.repeat(40), readme), name: 'README.md' }
   if (path.startsWith('repos/octo-lab/harbor/git/trees/')) {
@@ -297,6 +298,8 @@ function read(state, path, params) {
   }
   if (path === 'repos/octo-lab/harbor/branches') return page([
     { name: 'main', commit: commit('a'.repeat(40)) },
+    ...Array.from({ length: state.mode === 'many-branches' ? 24 : 0 }, (_, i) =>
+      ({ name: 'fix/issue-' + (100 + i), commit: commit('b'.repeat(40)) })),
     { name: 'feat/session-search', commit: commit('b'.repeat(40)) },
   ], params)
   if (path === 'repos/octo-lab/harbor/commits') return page([commit(params.get('sha') || 'a'.repeat(40))], params)

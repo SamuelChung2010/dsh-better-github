@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useRead } from './data'
-import { mediaParts, type Picture } from './media'
+import { githubImage, mediaParts, type Picture } from './media'
 import { Link, Markdown, useT } from './ui'
 
 export interface Location { login: string; repo: string; sha: string; path: string }
@@ -11,7 +11,7 @@ export function IllustratedMarkdown({ text, location }: { text: string; location
   let automatic = 0
   return <Markdown text={parts.map((part, i) => typeof part === 'string' ? part :
     <Preview key={JSON.stringify([i, location, part])} image={part} location={location}
-      lazy={!!part.path && ++automatic <= 6} />)} />
+      lazy={part.url ? githubImage(part.url) : !!part.path && ++automatic <= 6} />)} />
 }
 
 function Preview({ image, location, lazy }: { image: Picture; location: Location; lazy: boolean }) {
@@ -33,7 +33,7 @@ function Preview({ image, location, lazy }: { image: Picture; location: Location
     return () => observer.disconnect()
   }, [lazy, active])
   const read = useRead<'image'>(login, active && path ? { op: 'image', repo, sha, path } : null)
-  const src = read.value ? 'data:' + read.value.mime + ';base64,' + read.value.data : url?.href
+  const src = read.value ? 'data:' + read.value.mime + ';base64,' + read.value.data : active && url?.href
   const problem = failed || read.error || read.value === null
   const retry = () => {
     fail(false)
