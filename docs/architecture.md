@@ -70,7 +70,7 @@ gh 负责凭据。插件解析 `gh auth status --hostname … --json hosts` 的�
 
 DSH 0.4 把工作区目录移入其默认环境：宿主 `Workspace.path` 被移除，改为 `defaultEnvironmentId` 与 `environments.mainDirectory(id)`。[工作区解析](../src/workspace.ts)先判断注册表是否提供环境接口：有则只读取默认环境主目录，无则回退旧 `Workspace.path`。新接口存在时，缺失工作区、缺失环境或 `mainDirectory()` 异常一律返回无目录，不回退到可能过期的 `path`。带 `workspaceId` 的请求解析失败时不会改用 `workspaceDir`，避免把另一个目录的仓库显示给当前工作区；`workspaceDir` 仅用于没有工作区 ID 的宿主或调用方。协议和多目录限制保持不变：客户端只提交 ID，多目录工作区使用默认环境主目录，不引入会话目录跟随。
 
-## 仓库操作（未发布）
+## 仓库操作（0.5.0）
 
 [仓库操作](../src/repository-actions.ts)只在所有者页面开放。repo.create、repo.clone、repo.fork、repo.star、repo.unstar 分别受只读和动作白名单约束。repoPreview 对已有仓库核对名称与数字 ID，明确账号、动作和目标。repoConfirm 只接收两分钟内有效的一次性票据，重新核对身份、权限、仓库和标星状态或 Fork 目标可用性。与 Issue/PR 票据分开存放，关闭或卸载时释放。
 

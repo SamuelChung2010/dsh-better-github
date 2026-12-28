@@ -38,7 +38,7 @@ node --test test/compat/installed-tools.mjs
 
 ```powershell
 npm run pack:local
-$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.4.1.tgz'
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.5.0.tgz'
 $env:BGH_DESKTOP_UI = '1'
 npm run test:desktop
 ```

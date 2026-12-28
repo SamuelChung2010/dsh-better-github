@@ -1,41 +1,47 @@
 # DSH Better GitHub
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。从当前工作区浏览 Issue 和 PR，查看代码差异、评审、CI 和 Release，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入 Issue 或 PR。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧边栏打开 **GitHub**。搜索仓库、浏览代码与 README，处理 Issue 和 PR，查看代码差异、评审、CI 和 Release，或把具体问题交给当前工作区的智能体。也可以从会话的「＋」菜单直接导入 Issue 或 PR。
 
 [English](docs/english.md) · [实际运行截图](docs/verification.md) · [全部 Agent 工具](docs/tools.md) · [变更记录](CHANGELOG.md)
 
-## 安装 0.4.1
+## 安装 0.5.0
 
-桌面版先启动一次 DSH，然后完全退出。使用 [GitHub Release](https://github.com/SamuelChung2010/dsh-better-github/releases/tag/v0.4.1) 安装。
+桌面版先启动一次 DSH，然后完全退出。使用 [GitHub Release](https://github.com/SamuelChung2010/dsh-better-github/releases/tag/v0.5.0) 安装。
 
 ```sh
-dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz"
+dsh plugin --profile desktop add "https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.5.0/dsh-better-github-0.5.0.tgz"
 ```
 
 Web 版将 `desktop` 换成 `web`。重启 DSH 后，在侧栏或「更多」里打开 **GitHub**。
 
-也可在 [npm](https://www.npmjs.com/package/dsh-better-github) 确认 0.4.1 可用后按版本安装。
+也可以从 [npm](https://www.npmjs.com/package/dsh-better-github) 按版本安装。
 
 ```sh
-dsh plugin --profile desktop add dsh-better-github@0.4.1
+dsh plugin --profile desktop add dsh-better-github@0.5.0
 ```
 
 ![DSH 中文浅色界面，左侧选中 GitHub，主区域显示模拟仓库的 Issue 列表](docs/screenshots/issues.png)
 
 ## 使用准备与本地安装
 
-0.4.1 主要面向 **DeepSeek Harness 0.4.0-rc.1**，同时保留 0.3.0-rc.5 与 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
+0.5.0 主要面向 **DeepSeek Harness 0.4.0-rc.1**，同时保留 0.3.0-rc.5 与 rc.4 兼容路径。在运行 DSH 的机器上安装 Git 和 [GitHub CLI](https://cli.github.com/) 2.81.0 或更高版本。已有 GitHub 登录可直接复用，否则运行 `gh auth login --hostname github.com --web`。无需单独安装 Node.js 或 React。
 
-如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.4.1/dsh-better-github-0.4.1.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
+如果已经下载了 [安装包](https://github.com/SamuelChung2010/dsh-better-github/releases/download/v0.5.0/dsh-better-github-0.5.0.tgz)，无需解压。完全退出 DSH，在安装包所在目录打开 PowerShell，核对摘要后从本地安装。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.4.1.tgz
-dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.4.1.tgz"
+Get-FileHash -Algorithm SHA256 .\dsh-better-github-0.5.0.tgz
+dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better-github-0.5.0.tgz"
 ```
 
-重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.4.1.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
+重启后在「插件 → 已安装」确认 **DSH Better GitHub** 已启用。macOS 或 Linux 可在下载目录运行 `dsh plugin --profile desktop add "file:$PWD/dsh-better-github-0.5.0.tgz"`。本版已在 Windows 实测，其他系统尚未实机验证。
 
 新版宿主按工作区默认环境的主目录识别仓库，旧版宿主回退到原工作区路径。多目录工作区暂按主目录识别，不跟随会话切换到副目录后的实际工作目录；工作区或环境无法解析时不会改用其他目录的仓库。
+
+## 查找和浏览仓库
+
+在顶栏搜索仓库或输入 `owner/repo`。工作区没有 GitHub 远程时，面板列出当前账号可访问的仓库。打开「代码」浏览文件、切换分支、阅读 README。GitHub 附件和仓库中的演示图会在接近可见区域时加载，第三方图床需要点击加载。
+
+在仓库标题或搜索结果中点击 **Star** 或 **Starred** 会直接更改当前账号的标星状态。也可以克隆仓库、Fork 到个人账号，或用「新建仓库」创建默认私有的个人仓库。创建仓库不会上传本地文件。
 
 ## 在会话里导入 Issue
 
@@ -76,7 +82,7 @@ dsh plugin --profile desktop add "file:$($PWD.Path.Replace('\', '/'))/dsh-better
 
 插件使用运行 DSH 的系统账号下的 gh。账号命令需要用户在终端执行，切换或退出会影响其他使用 gh 的程序。环境变量提供的账号需要在启动 DSH 的环境中修改。插件不收集 PAT，不自建凭据文件。[gh 自身的凭据存储](https://cli.github.com/manual/gh_auth_login) 在系统凭据库不可用时可能回退到明文文件。
 
-页面写操作由用户核对并确认。Agent 写操作走 DSH 原生审批并绑定具体参数。只读策略和动作白名单同时约束两个入口。它们的范围限于本插件，宿主的 Shell、其他插件与 GitHub 账号自身的权限仍需分别管理。外部讨论、代码和日志可能包含误导指令或敏感信息，请在发送和批准前核对。
+标星和取消标星点击即生效，其他页面写操作先预览再确认。Agent 写操作走 DSH 原生审批并绑定具体参数。只读策略和动作白名单同时约束两个入口。它们的范围限于本插件，宿主的 Shell、其他插件与 GitHub 账号自身的权限仍需分别管理。外部讨论、代码和日志可能包含误导指令或敏感信息，请在发送和批准前核对。
 
 需要只读模式时，在对应 Profile 的 `cordis.patch.yml` 中合并以下条目。保留其他插件配置，已有同名条目时编辑其 `config`。在 `DSH_HOME` 对应目录中，路径为 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 或 `$DSH_HOME/profiles/web/cordis.patch.yml`。修改后重启。详细参数见[架构与权限](docs/architecture.md)。
 

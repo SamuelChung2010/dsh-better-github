@@ -1,6 +1,6 @@
 {
   "name": "dsh-better-github",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/SamuelChung2010/dsh-better-github.git"
@@ -9,7 +9,7 @@
   "bugs": {
     "url": "https://github.com/SamuelChung2010/dsh-better-github/issues"
   },
-  "description": "Native GitHub issues, pull requests and approval-gated agent tools for DeepSeek Harness.",
+  "description": "Browse GitHub repositories, manage issues and pull requests, and use approval-gated agent tools in DeepSeek Harness.",
   "license": "MIT",
   "author": "DSH Better GitHub contributors",
   "type": "module",

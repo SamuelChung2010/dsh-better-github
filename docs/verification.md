@@ -1,4 +1,53 @@
-# 未发布 · GitHub 附件与分支菜单
+# 0.5.0 发布包验收
+
+2026-12-28，Windows 11。主目标为 DeepSeek Harness Desktop 0.4.0-rc.1，保留 0.3.0-rc.5 和 rc.4 兼容路径。
+
+通过 `npm run pack:local` 生成[安装包](../artifacts/dsh-better-github-0.5.0.tgz)和 [SHA-256](../artifacts/dsh-better-github-0.5.0.tgz.sha256)。归档 174,054 字节，共 89 个文件，逐一解包对照工作区输入，内容相同。与 0.5.0-preview.4 对比，只有包元数据、README、两份插件详情和两份语言文件变化。主机与客户端代码逐字节一致。
+
+## 验收结果
+
+宿主测试通过 `BGH_ARCHIVE` 安装正式归档，使用独立临时 Profile、模拟 gh 和测试浏览器。测试不使用真实账号，也不向 GitHub 写入。
+
+| 检查 | 结果 |
+| --- | --- |
+| 构建、类型检查、打包 | 通过 |
+| 单元测试、端到端测试 | 分别为 238 项、20 项，全部通过 |
+| 官方工具兼容 | 0.4.0-rc.1 安装包及 0.3.0-rc.5、rc.4 官方模块均通过，覆盖 20 个工具和审批分派 |
+| 真实 gh 回环 | 通过，使用临时空配置和本地响应 |
+| Desktop Host | 0.4.0-rc.1 通过，启用 `BGH_DESKTOP_UI=1`，覆盖工作区解析、匿名拒绝、预览与确认、原生引用、主面板和卸载 |
+| 0.4.0-rc.1 Web | 16 个场景分段通过，覆盖代码、历史、Actions、Release、浏览、写入、主题、状态、无远程、错误恢复、导入、会话、审批、性能、仓库操作和插件生命周期。写入均为模拟 |
+| 0.3.0-rc.5 与 rc.4 Web | 各使用匹配的独立官方 CLI 和 Node 24.22.3 复测 sourceBrowser、actions、browse、importIssue |
+
+首次测试中，浏览器报告 `ERR_NETWORK_IO_SUSPENDED`，0.4 的会话场景和 rc.5 的导入场景超时，均已复跑通过。性能场景原先只允许一次账号状态请求，现精确核对额外的一次当前仓库标星查询，同时继续禁止重复拉取 Issue、详情或评论。暂扣状态响应时，恢复首行耗时 80 毫秒，12 轮切换前后均为 2,226 个节点和 413 个事件监听器。
+
+模拟克隆原先只创建空目录，会沿父目录发现无关的 Git 仓库，干扰后续生命周期测试。已让模拟克隆在打开前初始化独立仓库并设置测试远程，连续复跑仓库操作和生命周期。上述调整仅涉及测试脚本，归档保持不变。
+
+## 本版重点
+
+- [仓库搜索](screenshots/repository-search.png)、无远程工作区、标星、创建仓库、Fork、克隆，以及只读与预览确认路径。
+- [代码与 README](screenshots/repository-code.png)、[分支续载](screenshots/branch-menu.png)、目录和文件预览。GIF 通过帧变化检查，无扩展名的 GitHub 附件自动加载，第三方图片仅在点击后加载。HTTPS 图片均由测试浏览器拦截并用本地素材响应。
+- 未用生产账号测试插件写入、真实私有仓库、第三方图床、外部模型或远端 CI。未覆盖 macOS、Linux、完整桌面外壳和长期运行。
+
+## 复验命令
+
+```powershell
+npm run pack:local
+$env:BGH_ARCHIVE = 'artifacts/dsh-better-github-0.5.0.tgz'
+$env:BGH_DESKTOP_UI = '1'
+npm run typecheck
+npm test
+npm run test:e2e
+npm run test:compat
+npm run test:gh
+npm run test:desktop
+npm run test:visual
+```
+
+独立 CLI 的环境配置见[兼容性检查](../test/compat/README.md)。以下保留开发阶段的分项记录。
+
+---
+
+# 0.5.0 开发阶段 · GitHub 附件与分支菜单
 
 Windows 11，DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、238 项单元测试及 20 项 E2E 均通过。通过 `BGH_ARCHIVE` 安装本地 0.5.0-preview.4 预览包，89 个文件均与预览版输入一致。Web 场景 `sourceBrowser`、`browse` 均通过，零模拟写入。与官方自动化任务页对照，标题位置、字号和行高一致。
 
@@ -6,7 +55,7 @@ Windows 11，DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构
 - [分支菜单](screenshots/branch-menu.png)不再有外置的「更多分支」。前 25 条中没有目标分支，滚动到末尾后菜单保持打开，第 26 条可见并能切换到对应文件树。
 - 未连接真实图床或 GitHub 附件服务。未复测旧宿主和 Desktop Host。
 
-# 未发布 · README 图片与动画
+# 0.5.0 开发阶段 · README 图片与动画
 
 Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、237 项单元测试和 20 项 E2E 均通过。Web 实机 `sourceBrowser`、`browse` 均通过，两个场景均为零模拟写入。与官方自动化任务页对照，标题位置、字号、行高一致。
 
@@ -14,13 +63,13 @@ Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模�
 
 未使用真实 GitHub 凭据、私有仓库或实际外部图床。未在旧宿主、Desktop Host 或发布包复测本轮变更。
 
-# 未发布 · 只读代码页
+# 0.5.0 开发阶段 · 只读代码页
 
 Windows 11，已安装 DSH 0.4.0-rc.1，独立临时 Profile、Chromium 和模拟 gh。构建、类型检查、235 项单元测试和 20 项 E2E 均通过。Web 实机 sourceBrowser、browse、emptyWorkspace、repositoryActions 通过。新场景验证[目录与 README](screenshots/repository-code.png)、Markdown 与源码切换、[文件预览](screenshots/repository-file.png)、路径返回、[窄窗分支切换](screenshots/repository-code-compact.png)，模拟写入为零。与官方自动化任务页对照，标题位置、字号、行高一致。
 
 未在真实 GitHub、旧宿主或完整发布包上验收。未验证 DSH 内置浏览器的实际链接接管行为。仓库链接沿用宿主的打开方式。
 
-# 未发布 · 顶栏搜索、标星与新建仓库
+# 0.5.0 开发阶段 · 顶栏搜索、标星与新建仓库
 
 2026-12-27，Windows 11、DSH 0.4.0-rc.1，独立 Profile、Chromium 和 Fake gh。构建、类型检查、19 项 E2E 通过。与 Web 验收并行时模拟 CLI 并发评论用例失败一次，单独完整重跑 232 项单元测试全部通过，失败原因尚未确定。
 

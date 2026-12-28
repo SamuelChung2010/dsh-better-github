@@ -744,6 +744,11 @@ async function repositoryActions() {
     await route.fulfill({ json: { ok: true, value: { action: 'clone', repo, target } } })
   })
   await button('克隆到本地', dialog()).click()
+  // Give the simulated clone its own Git boundary before it becomes the active
+  // workspace. Otherwise Git discovers the parent checkout in later scenarios.
+  const gitOptions = { cwd: target, windowsHide: true, timeout: 15000 }
+  await execute('git', ['init', '--initial-branch=main'], gitOptions)
+  await execute('git', ['remote', 'add', 'origin', 'https://github.com/' + repo + '.git'], gitOptions)
   await button('打开为工作区', dialog()).click()
   await panel().waitFor({ state: 'hidden' })
   await page.getByRole('treeitem').filter({ hasText: 'harbor' }).first().waitFor()
@@ -1041,8 +1046,11 @@ async function performanceChecks() {
     const gate = Promise.withResolvers()
     const operations = []
     const endpoint = '**/api/dsh-better-github'
+    // The header rechecks live star state once. Lists, details and comments must stay warm.
+    const expectWarmReads = () => assert.deepEqual([...operations].sort(), ['repoStats', 'status'])
     const hold = async route => {
-      const op = route.request().postDataJSON().data.op
+      const { op, repos } = route.request().postDataJSON().data
+      if (op === 'repoStats') assert.deepEqual(repos, ['octo-lab/harbor'])
       operations.push(op)
       if (op === 'status') await gate.promise
       await route.fallback()
@@ -1056,16 +1064,17 @@ async function performanceChecks() {
       assert.equal(await panel().locator('.bgh-loading').count(), 0)
       await item(128).click()
       await text(/侧栏的交互已提交/u).waitFor({ timeout: 2500 })
-      assert.deepEqual(operations, ['status'])
-      console.log('  warm sidebar click to row, status withheld:', elapsed, 'ms, no content fetch')
-      const done = page.waitForResponse(endpoint)
+      expectWarmReads()
+      console.log('  warm sidebar click to row, status withheld:', elapsed, 'ms, no issue fetch')
+      const done = page.waitForResponse(response => response.url().endsWith('/api/dsh-better-github')
+        && response.request().postDataJSON().data.op === 'status')
       gate.resolve()
       await done
       await button('Issue').click()
       await item(128).waitFor()
       await nav('自动化任务').click()
       await panel().waitFor({ state: 'hidden' })
-      assert.deepEqual(operations, ['status'])
+      expectWarmReads()
     } finally {
       gate.resolve()
       await page.unroute(endpoint, hold)

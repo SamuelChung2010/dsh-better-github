@@ -5,6 +5,12 @@
 3. Choose Issues or Pull requests. Search by keyword, or enter `#128` and press Enter to open an item.
 4. In Releases, filter loaded versions by title or tag. Expand a release to read notes and open attachments.
 
+## Find and browse repositories
+
+Search by name or enter `owner/repo` in the top bar. When a workspace has no GitHub remote, the panel lists repositories available to the current account. Open **Code** to browse files, switch branches and read the README. GitHub attachments and repository images load as they approach the viewport. Click to load images from third-party sites.
+
+Click **Star** or **Starred** in the repository header or search results to change your GitHub star immediately. You can also clone a repository, fork it to your account or create a personal repository. New repositories default to private. Creating one does not upload local files.
+
 ## Review and troubleshoot
 
 - Use `/github-pr` or the **+** menu to quote a PR with its branches, revision, status, change counts and description excerpt.
